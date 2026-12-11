@@ -1,0 +1,111 @@
+{
+  "schema_version": 1,
+  "format": "readsb-trace",
+  "tool_version": "0.4.1",
+  "input_sha256": {
+    "trace_full_e48e92.json": "64b7a36daf51c08adf939358bb4e15c904067df4db890d90e706377afabeb647",
+    "trace_full_e48eff.json": "4b7fb7ae4287e360e465e707f030f376a6fbe55fe37ea53161ce033001b85e59",
+    "trace_full_e490c3.json": "b85d66675b944179cf75eac70281f1a505b6a0fcdeffc5b97ba626e7d81b95a2",
+    "trace_full_e491a3.json": "02a42359caf0fdf237fec9cedcd580c7a4988ff1d692766d705709603c74b6e8",
+    "trace_full_e49343.json": "a5aac929d9f17672da792ca1cc3e624bcd7d1b28473796ff76fa14f37add4cb8",
+    "trace_full_e494f6.json": "0f1815d22634607fe9a9b7d0521c32f92468b0407411fc874d38d6792896a5a8",
+    "trace_full_e49907.json": "af8ca64cefb12af3f42dfb59f418c7bff402b7f3561f08e1e3d5b6430f838baf",
+    "trace_full_e49aa8.json": "fce259bed2458ee484699b66c9e8904f6f1d703e6b38d612b9e74df60075e702",
+    "trace_full_e49c5a.json": "a95c20ccbd5dc404e3ff118af5c3dec2fb7b32a17c557612c2724c88503f3911",
+    "trace_full_e4a441.json": "4245f284435bef554283ad0dd99398448b1e20aad70257decb72a2acda012248"
+  },
+  "window_utc": [
+    "2026-09-10T15:01:00+00:00",
+    "2026-09-10T15:31:00+00:00"
+  ],
+  "bounds_south_west_north_east": [
+    -22.6,
+    -46.35,
+    -21.85,
+    -45.55
+  ],
+  "max_gap_s": 30.0,
+  "conflicts_policy": "quarantine",
+  "quarantined_aircraft": [],
+  "counts": {
+    "input_points": 2005,
+    "outside_bounds": 1328,
+    "stale_or_invalid_trace_flags": 33,
+    "unsupported_position_source": 37,
+    "short_segment_points": 8
+  },
+  "exported_points": 599,
+  "segments": [
+    {
+      "track_id": "e48eff-s001",
+      "points": 9,
+      "start_utc": "2026-09-10T15:03:17.250000+00:00",
+      "end_utc": "2026-09-10T15:05:37.760000+00:00",
+      "max_gap_s": 18.240000009536743
+    },
+    {
+      "track_id": "e490c3-s001",
+      "points": 65,
+      "start_utc": "2026-09-10T15:02:07.420000+00:00",
+      "end_utc": "2026-09-10T15:07:00.250000+00:00",
+      "max_gap_s": 7.539999961853027
+    },
+    {
+      "track_id": "e490c3-s002",
+      "points": 53,
+      "start_utc": "2026-09-10T15:11:37.850000+00:00",
+      "end_utc": "2026-09-10T15:16:38.460000+00:00",
+      "max_gap_s": 19.87999987602234
+    },
+    {
+      "track_id": "e490c3-s003",
+      "points": 54,
+      "start_utc": "2026-09-10T15:21:12.530000+00:00",
+      "end_utc": "2026-09-10T15:26:14.310000+00:00",
+      "max_gap_s": 19.91000008583069
+    },
+    {
+      "track_id": "e490c3-s004",
+      "points": 7,
+      "start_utc": "2026-09-10T15:30:05.430000+00:00",
+      "end_utc": "2026-09-10T15:30:52.530000+00:00",
+      "max_gap_s": 17.69000005722046
+    },
+    {
+      "track_id": "e49907-s001",
+      "points": 19,
+      "start_utc": "2026-09-10T15:13:22.310000+00:00",
+      "end_utc": "2026-09-10T15:15:37.260000+00:00",
+      "max_gap_s": 16.47000002861023
+    },
+    {
+      "track_id": "e49aa8-s001",
+      "points": 7,
+      "start_utc": "2026-09-10T15:01:11.890000+00:00",
+      "end_utc": "2026-09-10T15:03:09.760000+00:00",
+      "max_gap_s": 19.859999895095825
+    },
+    {
+      "track_id": "e49c5a-s001",
+      "points": 342,
+      "start_utc": "2026-09-10T15:01:00.790000+00:00",
+      "end_utc": "2026-09-10T15:30:59.390000+00:00",
+      "max_gap_s": 20.0
+    },
+    {
+      "track_id": "e4a441-s001",
+      "points": 43,
+      "start_utc": "2026-09-10T15:11:28.450000+00:00",
+      "end_utc": "2026-09-10T15:24:55.360000+00:00",
+      "max_gap_s": 19.990000009536743
+    }
+  ],
+  "geographic_sha256": "45c4397b1705433658b77f08e42e8f48b35de42e2140a224aa48d169e683e8ab",
+  "warnings": [
+    "Trajectory preparation only; no audio association or location has been validated.",
+    "Snapshot geometric altitude has no separate age field; contemporaneity is unverified.",
+    "Quantized, noisy or simplified positions can corrupt derived velocity; inspect curves.",
+    "Use source-specific data terms and attribution; exported provider data is not MIT.",
+    "Quarantined aircraft are omitted alternatives, not evidence of aircraft absence."
+  ]
+}
