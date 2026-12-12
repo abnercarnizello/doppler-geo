@@ -144,10 +144,10 @@ footer p{margin:0}
     </button>
     <details id="more">
       <summary>Outras fontes de tráfego aéreo</summary>
-      <p>Sem o app aberto na hora, o tráfego tem de vir de fora. O OpenSky guarda a última hora para quem tem conta gratuita: crie em opensky-network.org, abra Account → API Client e cole o client id e o secret aqui. Ficam só neste celular.</p>
+      <p>Sem o app aberto na hora, o tráfego tem de vir de fora. O OpenSky guarda a última hora para quem tem conta gratuita: crie em opensky-network.org, abra Account → API Client e baixe o credentials.json. Depois toque em “Usar o credentials.json” (ou compartilhe o arquivo com o Doppler Geo). Fica só neste celular.</p>
       <label class="field"><span>OpenSky client id</span><input id="osId" autocomplete="off" autocapitalize="off" spellcheck="false"></label>
       <label class="field"><span>OpenSky client secret</span><input id="osSec" type="password" autocomplete="off"></label>
-      <div class="row"><button type="button" class="ghost" id="osSave">Salvar conta</button><span class="share" id="osMsg"></span></div>
+      <div class="row"><button type="button" class="ghost" id="osSave">Salvar conta</button><button type="button" class="ghost" id="osFile">Usar o credentials.json</button><span class="share" id="osMsg"></span></div>
       <p style="margin-top:14px">Para áudio mais antigo: carregue um arquivo de trilhas ADS-B da hora e da região (CSV geographic, trace do readsb, snapshots adsb.lol ou OpenSky; pode ser .gz).</p>
       <div class="row"><button type="button" class="ghost" id="trk">Carregar arquivo de trilhas</button><button type="button" class="link hidden" id="trkClr">Remover</button></div>
     </details>
@@ -242,6 +242,7 @@ $("watch").addEventListener("change",()=>N.setWatch($("watch").checked));
 /* ---------- entrada de áudio ---------- */
 $("pick").addEventListener("click",()=>{if(!busy)N.pickAudio();});
 $("trk").addEventListener("click",()=>N.pickTracks());
+$("osFile").addEventListener("click",()=>N.pickTracks());
 $("trkClr").addEventListener("click",()=>{trRaw=null;trName="";$("trkClr").classList.add("hidden");updateTraffic();});
 let fileBusy=false;
 async function checkFile(){
@@ -253,7 +254,10 @@ async function checkFile(){
   fileBusy=true;
   try{
     const bytes=b64ToBytes(N.fileData());N.fileDone();
-    if(f.kind==="tracks"){setStatus("Lendo o arquivo de trilhas…");await tick();
+    let cred=null;if(bytes.length<4000&&bytes[0]===0x7b){try{const o=JSON.parse(new TextDecoder().decode(bytes));if(o.clientId&&o.clientSecret)cred=o;}catch(e){}}
+    if(cred){N.setOpenSky(cred.clientId,cred.clientSecret);$("osId").value=cred.clientId;$("osMsg").textContent="Conta salva neste celular.";
+      setStatus("Conta OpenSky configurada. Áudios de até 1 hora atrás agora são buscados sozinhos.");setTimeout(updateTraffic,300);}
+    else if(f.kind==="tracks"){setStatus("Lendo o arquivo de trilhas…");await tick();
       trRaw=await readAdsbFiles([new File([bytes],f.name)]);
       if(!trRaw.n)throw new Error("o arquivo de trilhas não tem posições de aeronave reconhecíveis");
       trName=f.name;$("trkClr").classList.remove("hidden");setStatus(`Trilhas carregadas: ${trRaw.m.size} aeronave(s) de ${f.name}.`);updateTraffic();}
