@@ -1,0 +1,321 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Doppler Geo</title>
+<link rel="stylesheet" href="leaflet.css">
+<style>
+:root{--bg:#0e141a;--panel:#151d25;--ink:#e6edf2;--muted:#8fa1af;--line:#27333e;--accent:#4fb8d8;--rec:#f0503c;--good:#58c98a;--warn:#e0b04a;--bad:#f0806f;
+  --body:system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;--mono:ui-monospace,"Roboto Mono",monospace;color-scheme:dark}
+*{box-sizing:border-box}
+html,body{margin:0;height:100%}
+body{background:var(--bg);color:var(--ink);font:16px/1.45 var(--body);padding:env(safe-area-inset-top) 0 env(safe-area-inset-bottom)}
+main{max-width:640px;margin:0 auto;padding:16px;display:flex;flex-direction:column;gap:14px}
+h1{margin:0;font-size:22px;font-weight:600}
+.sub{margin:2px 0 0;color:var(--muted);font-size:14px}
+.chips{display:flex;flex-wrap:wrap;gap:8px}
+.chip{border:1px solid var(--line);border-radius:999px;padding:4px 12px;font-size:13px;color:var(--muted);background:var(--panel)}
+.chip.ok{color:var(--good);border-color:var(--good)}.chip.wait{color:var(--warn);border-color:var(--warn)}.chip.bad{color:var(--bad);border-color:var(--bad)}
+.recwrap{display:flex;flex-direction:column;align-items:center;gap:10px;padding:18px 0 6px}
+#rec{width:168px;height:168px;border-radius:50%;border:none;background:var(--rec);color:#fff;font:600 20px var(--body);box-shadow:0 0 0 8px rgba(240,80,60,.18);cursor:pointer}
+#rec.on{background:#2a3742;box-shadow:0 0 0 8px rgba(79,184,216,.2)}
+#rec:disabled{opacity:.45}
+#rec:focus-visible{outline:3px solid var(--accent);outline-offset:6px}
+#timer{font:500 28px var(--mono);font-variant-numeric:tabular-nums}
+.meter{width:220px;height:6px;border-radius:3px;background:var(--line);overflow:hidden}
+.meter i{display:block;height:100%;width:0;background:var(--good);transition:width .1s}
+#hint{color:var(--muted);text-align:center;font-size:14px;max-width:36ch;margin:0}
+.panel{background:var(--panel);border:1px solid var(--line);border-radius:10px;padding:14px}
+#status{font:13px var(--mono);color:var(--muted);min-height:18px}
+#status.bad{color:var(--bad)}
+.verdict{display:flex;flex-wrap:wrap;gap:6px 18px;align-items:baseline}
+.pill{display:inline-block;padding:3px 12px;border-radius:999px;font-weight:600;font-size:14px;border:1px solid currentColor}
+.pill.good{color:var(--good)}.pill.warn{color:var(--warn)}.pill.bad{color:var(--bad)}.pill.info{color:var(--accent)}
+.kv span{display:block;font-size:11px;color:var(--muted);text-transform:uppercase;letter-spacing:.06em}
+.kv b{font:500 18px var(--mono);font-variant-numeric:tabular-nums}
+#why{color:var(--muted);font-size:14px;margin:8px 0 0}
+#map{height:360px;border-radius:8px;background:#10171e}
+#spec{width:100%;height:200px;display:block;border-radius:6px;background:#07090d}
+.cap{font-size:12px;color:var(--muted);margin:6px 0 0}
+.hidden{display:none!important}
+.num{background:var(--ink);color:var(--bg);border-radius:50%;width:24px;height:24px;line-height:24px;text-align:center;font:600 13px var(--mono);border:2px solid var(--bg)}
+button.small{background:none;border:1px solid var(--line);color:var(--ink);border-radius:6px;padding:6px 12px;font:inherit;font-size:14px}
+button.wide{width:100%;background:var(--panel);border:1px solid var(--accent);color:var(--ink);border-radius:10px;padding:14px;font:600 16px var(--body)}
+button.go{background:var(--accent);color:#06202a;border-color:var(--accent)}
+button:disabled{opacity:.45}
+.field{display:flex;flex-direction:column;gap:4px;margin:12px 0 0}
+.field label{font-size:11px;color:var(--muted);text-transform:uppercase;letter-spacing:.06em}
+.field input,.field select{background:var(--bg);color:var(--ink);border:1px solid var(--line);border-radius:6px;padding:10px;font:16px var(--mono);width:100%}
+.field small{color:var(--muted);font-size:13px}
+#fname{font:500 15px var(--mono);overflow-wrap:anywhere}
+ul{margin:0;padding-left:18px;color:var(--muted);font-size:13px}
+</style>
+</head>
+<body>
+<main>
+  <div>
+    <h1>Doppler Geo</h1>
+    <p class="sub">Grave um avião passando, ou envie um áudio já gravado. O app descobre onde o som foi gravado cruzando-o com o tráfego aéreo da hora.</p>
+  </div>
+  <div class="chips">
+    <span class="chip" id="cMic">Microfone</span>
+    <span class="chip" id="cGps">GPS</span>
+    <span class="chip" id="cAir">Tráfego aéreo</span>
+  </div>
+  <div class="recwrap">
+    <button type="button" id="rec" disabled>Gravar</button>
+    <div id="timer">0:00</div>
+    <div class="meter"><i id="lvl"></i></div>
+    <p id="hint">Abrindo…</p>
+  </div>
+  <button type="button" class="wide" id="pick">Usar um áudio já gravado</button>
+  <section class="panel hidden" id="filePanel">
+    <div id="fname"></div>
+    <div class="field"><label for="when">Início da gravação (hora deste aparelho)</label>
+      <input type="datetime-local" id="when" step="1"><small id="whenSrc"></small></div>
+    <div class="field"><label for="radius">Raio de busca</label>
+      <select id="radius"><option value="8000">8 km</option><option value="15000">15 km</option><option value="25000">25 km</option></select>
+      <small id="centerTxt"></small></div>
+    <div class="field"><button type="button" class="wide go" id="go">Localizar</button></div>
+  </section>
+  <div class="panel"><div id="status" role="status" aria-live="polite"></div></div>
+
+  <section class="panel hidden" id="result">
+    <div class="verdict" id="verdict"></div>
+    <p id="why"></p>
+  </section>
+  <section class="panel hidden" id="mapPanel">
+    <div id="map"></div>
+    <p class="cap" id="mapCap">Azul: centro da busca. Números: locais que o som indica, do mais ao menos provável. Círculo tracejado: onde o local verdadeiro deve estar com 90% de chance. Linhas coloridas: aviões que bateram com o som.</p>
+  </section>
+  <section class="panel hidden" id="specPanel">
+    <canvas id="spec"></canvas>
+    <p class="cap">Espectrograma da faixa em que o avião apareceu. Linhas coloridas: curvas de avião encontradas no som. Tracejado: o que o avião casado deveria produzir.</p>
+  </section>
+  <section class="panel">
+    <ul>
+      <li>Deixe o app aberto e a tela ligada. Ele já vai juntando o tráfego aéreo ao redor antes de você gravar.</li>
+      <li>Grave de 1 a 5 minutos, de preferência ao ar livre, enquanto um avião ou helicóptero passa perto e baixo.</li>
+      <li>Hélice e helicóptero funcionam melhor que jato. Vento, eco e conversa atrapalham.</li>
+      <li>Áudio já gravado: escolha o arquivo aqui ou use "compartilhar" no gravador. A hora vem do nome ou dos metadados do arquivo; confira-a, porque cada segundo de erro desloca o resultado uns 80 m ao longo da rota do avião.</li>
+      <li>Para áudio já gravado o tráfego vem do histórico do adsb.fi: fatias de meia hora (uns 12 MB cada), publicadas quando a meia hora termina, com uma posição a cada 30 s.</li>
+      <li>A busca é feita em volta do GPS atual. Se o áudio é de outro lugar, toque no mapa para mudar o centro.</li>
+      <li>Um avião só não dá um ponto: dá dois, um de cada lado da rota. Dois ou mais aviões na mesma gravação resolvem isso.</li>
+      <li>Tráfego: adsb.lol e adsb.fi (ODbL). Mapa: © OpenStreetMap. Método: Argelius Doppler Lab (MIT).</li>
+    </ul>
+  </section>
+</main>
+<script src="leaflet.js"></script>
+<script src="engine.js"></script>
+<script>
+"use strict";
+const $=id=>document.getElementById(id);
+const tick=()=>new Promise(r=>setTimeout(r,0));
+const EVC=["#ffb000","#ff5fa2","#7ee081","#b79cff"];
+function setStatus(t,bad){const s=$("status");s.textContent=t;s.classList.toggle("bad",!!bad);}
+const N=window.Native;
+let recording=false,busy=false,st={},map=null,layers=null,ST=null;
+
+function chip(id,cls,txt){const c=$(id);c.className="chip "+cls;c.textContent=txt;}
+function poll(){
+  if(!N){setStatus("Este arquivo precisa rodar dentro do app Doppler Geo para Android.",true);return;}
+  try{st=JSON.parse(N.status());}catch(e){st={};}
+  chip("cMic",st.micOk?"ok":"bad",st.micOk?"Microfone ok":"Microfone sem permissão");
+  if(!st.gpsOk)chip("cGps","bad","GPS sem permissão");
+  else if(!st.fix)chip("cGps","wait","Procurando GPS…");
+  else chip("cGps","ok",`GPS ±${Math.round(st.acc)} m`);
+  if(st.aircraft<0)chip("cAir",st.err?"bad":"wait",st.err?"Tráfego indisponível":"Buscando tráfego…");
+  else chip("cAir",st.aircraft>0?"ok":"wait",`${st.aircraft} aeronave${st.aircraft===1?"":"s"} por perto · ${Math.floor(st.historyS/60)}:${String(st.historyS%60).padStart(2,"0")} de histórico`);
+  if(recording){const s=Math.floor(st.elapsedS||0);$("timer").textContent=`${Math.floor(s/60)}:${String(s%60).padStart(2,"0")}`;
+    $("lvl").style.width=Math.min(100,100*Math.sqrt((st.level||0)/32767))+"%";$("rec").disabled=s<15;
+    $("hint").textContent=s<60?"Gravando. Espere o avião passar; o ideal é pelo menos 1 minuto.":"Gravando. Toque em Parar quando o avião tiver se afastado.";}
+  else if(!busy){
+    const ready=st.micOk&&st.fix;$("rec").disabled=!ready;
+    $("hint").textContent=!st.micOk||!st.gpsOk?"Permita microfone e localização para começar.":!st.fix?"Esperando o GPS. Se demorar, vá para perto de uma janela ou ao ar livre.":
+      (st.historyS<60?"Pronto. Melhor ainda: espere 1 minuto com o app aberto antes de gravar.":"Pronto. Toque em Gravar quando ouvir um avião se aproximando.");}
+  if(!recording&&!busy&&st.err)setStatus(st.err,true);
+  if(FILE&&!busy&&!ST)showCenter();
+  setTimeout(poll,recording?250:1000);
+}
+$("rec").addEventListener("click",async()=>{
+  if(busy)return;
+  if(!st.micOk||!st.gpsOk){N.askPermissions();return;}
+  if(!recording){const r=N.start();
+    if(r==="no-mic"){setStatus("Sem permissão de microfone.",true);N.askPermissions();return;}
+    if(r==="no-gps"){setStatus("Ainda sem posição de GPS.",true);return;}
+    recording=true;$("rec").textContent="Parar";$("rec").classList.add("on");$("rec").disabled=true;setStatus("Gravando áudio cru e registrando o tráfego aéreo.");
+    ["result","mapPanel","specPanel","filePanel"].forEach(id=>$(id).classList.add("hidden"));FILE=null;ST=null;return;}
+  recording=false;busy=true;$("rec").textContent="Analisando…";$("rec").classList.remove("on");$("rec").disabled=true;$("lvl").style.width="0";
+  $("hint").textContent="Analisando. Isso leva de alguns segundos a um minuto.";
+  try{await analyze(JSON.parse(N.stop()));}catch(e){console.error(e);setStatus("Falha na análise: "+(e.message||e),true);}
+  busy=false;$("rec").textContent="Gravar de novo";$("go").disabled=!FILE;
+});
+
+function pcmFromB64(b64,rate){const bin=atob(b64),n=bin.length>>1,x=new Float32Array(n);
+  for(let i=0;i<n;i++){let v=bin.charCodeAt(2*i)|(bin.charCodeAt(2*i+1)<<8);if(v>32767)v-=65536;x[i]=v/32768;}return x;}
+const hhmm=t=>new Date(t*1000).toLocaleTimeString("pt-BR",{hour:"2-digit",minute:"2-digit"});
+const SOUND=331.3*Math.sqrt(1+20/273.15);
+
+/* gravação feita agora, no app */
+async function analyze(meta){
+  if(meta.err)throw new Error(meta.err);
+  if(meta.samples/meta.rate<15)throw new Error("Gravação curta demais. Grave pelo menos 1 minuto.");
+  setStatus("Preparando o áudio…");await tick();
+  const x=pcmFromB64(N.audio(),meta.rate);
+  setStatus("Lendo o tráfego aéreo…");await tick();
+  const raw=newRaw();ingestJSON(JSON.parse(N.adsb()),raw);
+  await run(x,meta.rate,{T0:meta.startMs/1000,U:3,lat0:meta.lat,lon0:meta.lon,R:8000,alt:meta.hasAlt?meta.alt:0},raw,
+    {acc:meta.acc,live:true,note:`fonte de áudio ${meta.source}`});
+}
+
+/* áudio já gravado: hora do arquivo, tráfego do histórico */
+let FILE=null,center=null;
+function localEpoch(y,m,d,H,M,S){return new Date(y,m-1,d,H,M,S).getTime()/1000;}
+function toInput(t){const d=new Date(t*1000),z=v=>String(v).padStart(2,"0");
+  return`${d.getFullYear()}-${z(d.getMonth()+1)}-${z(d.getDate())}T${z(d.getHours())}:${z(d.getMinutes())}:${z(d.getSeconds())}`;}
+function curCenter(){if(center)return center;return st.fix?{lat:st.lat,lon:st.lon,gps:true}:null;}
+function showCenter(){const c=curCenter();
+  $("centerTxt").textContent=!c?"Sem GPS ainda. Toque no mapa abaixo para marcar a região onde o áudio foi gravado.":
+    c.gps?"Centro: GPS atual. Toque no mapa para mudar.":"Centro: ponto marcado no mapa.";
+  $("go").disabled=busy||!c||!FILE;
+  if(!ST&&map){if(layers)layers.remove();layers=L.layerGroup().addTo(map);
+    if(c){L.circle([c.lat,c.lon],{radius:+$("radius").value,color:"#4fb8d8",weight:1,dashArray:"5 5",fillOpacity:.05}).addTo(layers);
+      L.circleMarker([c.lat,c.lon],{radius:7,color:"#fff",weight:2,fillColor:"#2f8fd8",fillOpacity:1}).addTo(layers);}}}
+function ensureMap(){
+  if(map)return;map=L.map("map",{zoomControl:true,attributionControl:true});
+  L.tileLayer("https://tile.openstreetmap.org/{z}/{x}/{y}.png",{maxZoom:19,attribution:"© OpenStreetMap"}).addTo(map);
+  map.on("click",e=>{if(busy||!FILE)return;center={lat:e.latlng.lat,lon:e.latlng.lng,gps:false};ST=null;
+    ["result","specPanel"].forEach(id=>$(id).classList.add("hidden"));showCenter();});}
+window.onPicked=()=>{
+  let m;try{m=JSON.parse(N.fileMeta()||"null");}catch(e){m=null;}
+  if(!m)return;FILE=m;ST=null;center=null;
+  const g=guessStart(m,localEpoch);FILE.guess=g;
+  $("fname").textContent=m.name||"áudio";
+  $("when").value=g?toInput(g.t):"";FILE.shown=$("when").value;
+  $("whenSrc").textContent=g?`Lido de: ${g.src}.`+(m.durationMs?` Duração ${Math.round(m.durationMs/1000)} s.`:""):"O arquivo não traz data. Informe quando a gravação começou.";
+  $("filePanel").classList.remove("hidden");["result","specPanel"].forEach(id=>$(id).classList.add("hidden"));
+  $("mapPanel").classList.remove("hidden");ensureMap();const c=curCenter();
+  map.setView(c?[c.lat,c.lon]:[0,0],c?11:2);setTimeout(()=>map.invalidateSize(),50);showCenter();
+  setStatus("Confira a hora e toque em Localizar.");
+};
+$("pick").addEventListener("click",()=>{if(!busy&&!recording&&N)N.pick();});
+$("radius").addEventListener("change",showCenter);
+$("go").addEventListener("click",async()=>{
+  if(busy||recording)return;busy=true;$("go").disabled=true;$("rec").disabled=true;
+  try{await analyzeFile();}catch(e){console.error(e);setStatus(e.message||String(e),true);}
+  busy=false;$("go").disabled=false;
+});
+async function analyzeFile(){
+  const c=curCenter();if(!c)throw new Error("Marque no mapa a região onde o áudio foi gravado.");
+  const g=FILE.guess,v=$("when").value;let T0,U;
+  if(g&&v===FILE.shown){T0=g.t;U=g.U;}
+  else{T0=new Date(v).getTime()/1000;U=20;if(!isFinite(T0))throw new Error("Informe a data e a hora em que a gravação começou.");}
+  if(T0>Date.now()/1000)throw new Error("A hora informada está no futuro.");
+  setStatus("Decodificando o áudio…");await tick();
+  const r=await fetch("/audio.pcm");if(!r.ok)throw new Error("Não consegui ler o áudio: "+await r.text());
+  const rate=+r.headers.get("X-Rate"),i16=new Int16Array(await r.arrayBuffer()),x=new Float32Array(i16.length);
+  for(let i=0;i<x.length;i++)x[i]=i16[i]/32768;
+  const dur=x.length/rate;if(dur<15)throw new Error("Áudio curto demais: são necessários ao menos ~15 s.");
+  const R=+$("radius").value,near=st.fix&&haversine([st.lat,st.lon],[c.lat,c.lon])<50000;
+  const P={T0,U,lat0:c.lat,lon0:c.lon,R,alt:near&&st.hasAlt?st.alt:0};
+  // tráfego: o que o próprio app registrou, se cobre a gravação; senão, o histórico
+  let raw=newRaw(),src="",live=null;
+  try{live=JSON.parse(N.adsb());}catch(e){live=[];}
+  const ts=live.map(o=>o.now>1e11?o.now/1000:o.now).filter(isFinite);
+  if(ts.length>8&&Math.min(...ts)<=T0-U-30&&Math.max(...ts)>=T0+dur+U+30){ingestJSON(live,raw);src="tráfego registrado pelo app";}
+  else{
+    const rng=15000,dl=(R+rng+15000)/111000,box=[c.lat-dl,c.lon-dl/Math.cos(c.lat*D2R),c.lat+dl,c.lon+dl/Math.cos(c.lat*D2R)];
+    const slots=heatSlots(T0-U-240,T0+dur+U+240);let got=0;
+    for(const s of slots){setStatus(`Baixando o tráfego das ${hhmm(s.t0)} às ${hhmm(s.t1)} (uns 12 MB)…`);await tick();
+      const h=await fetch("/heat/"+s.path);
+      if(h.ok){ingestHeat(await h.arrayBuffer(),box,raw);got++;continue;}
+      const core=s.t0<T0+dur+U&&s.t1>T0-U;
+      if(h.status===404&&core){
+        if(s.t1>Date.now()/1000-600)throw new Error(`O histórico das ${hhmm(s.t0)} às ${hhmm(s.t1)} só é publicado depois das ${hhmm(s.t1)}. Tente de novo a partir das ${hhmm(s.t1+120)}.`);
+        throw new Error("O adsb.fi não tem histórico para essa data e hora.");}
+      if(core)throw new Error("Não consegui baixar o histórico de tráfego: "+await h.text());}
+    if(!got)throw new Error("Sem histórico de tráfego para essa hora.");
+    if(live.length&&Math.abs(Date.now()/1000-T0)<3*3600)P.baro=baroFit(live[live.length-1]);
+    prepRaw(raw,P);src="histórico do adsb.fi (posições a cada 30 s"+(P.baro?"":", altitude barométrica sem correção")+")";
+  }
+  await run(x,rate,P,raw,{acc:c.gps?st.acc:0,live:false,note:src,gps:c.gps});
+}
+
+async function run(x,rate,P,raw,meta){
+  const d=decimate(x,rate);
+  Object.assign(P,{c:SOUND,rng:15000,gap:30,thr:7,dur:d.y.length/d.fs});
+  const sps=[];
+  for(const b of BANDS){setStatus(`Calculando o espectrograma (${b.lo}–${b.hi} Hz)…`);await tick();sps.push(await spectrogram(d.y,d.fs,b));}
+  setStatus("Procurando curvas de avião no som…");await tick();
+  const det=detect(sps,P.thr,P.c);
+  const tracks=raw.n?buildTracks(raw,P):[];
+  let res=null;
+  if(det.events.length&&tracks.length)res=await locate(tracks,det.events,P);
+  const top=det.events.length?det.events.slice().sort((a,b)=>b.q-a.q)[0].ridges[0]:null;
+  const sp=top&&top.fmean>BANDS[0].hi?sps[1]:sps[0];
+  ST={P,sp,det,tracks,res,meta,raw,fmax:top?Math.min(sp.hi,Math.max(600,1.25*Math.max(...top.f))):600};
+  const c=res&&res.cands[0];ST.curves=c?res.sol.curves(c.x,c.y,c.as,c.tau):[];
+  show();
+  setStatus(`${det.events.length} passagem(ns) de avião no som · ${tracks.length} aeronave(s) no tráfego · ${meta.note}.`);
+}
+
+const fmtM=m=>m>=1000?(m/1000).toFixed(1)+" km":Math.round(m)+" m";
+function grade(){
+  const{det,tracks,res}=ST;
+  if(!det.events.length)return["bad","Nenhum avião no som","O som não tem a curva típica de um avião passando. Grave mais tempo, mais perto de uma passagem baixa, longe de conversa e trânsito."];
+  if(!tracks.length)return["info","Sem tráfego registrado",ST.meta.live?"O som tem curva de avião, mas não havia aeronaves com ADS-B registradas ao redor. Deixe o app aberto antes de gravar e confira a internet.":"O som tem curva de avião, mas o histórico não traz aeronaves nessa região e hora. Confira a hora e o centro da busca."];
+  if(!res||!res.cands.length)return["bad","Não deu para localizar",`Nenhum avião do tráfego explica as curvas do som dentro de ${fmtM(ST.P.R)} do centro da busca. Confira a hora da gravação e o centro.`];
+  const c=res.cands[0],n=new Set(c.as.map(a=>tracks[a.k].id)).size,rm=Math.max(...c.as.map(a=>a.rms));
+  if(n>=3&&rm<=1.5&&c.share>=0.8)return["good","Confiança alta",`${n} aviões diferentes batem com o som no mesmo ponto.`];
+  if(n>=2&&rm<=2&&c.share>=0.5)return["warn","Confiança moderada",`${n} aviões diferentes batem com o som.`];
+  if(n===1)return["bad","Confiança baixa","Só um avião bateu com o som. Isso dá a distância até a rota dele, não o lado: o ponto verdadeiro pode ser o espelhado do outro lado da rota, e desliza ao longo dela uns 80 m para cada segundo de erro na hora."];
+  return["bad","Confiança baixa","O som bate com o tráfego de forma fraca ou em mais de um lugar."];
+}
+function show(){
+  const{P,res,tracks}=ST,[gc,gt,gd]=grade(),c=res&&res.cands[0];
+  let h=`<span class="pill ${gc}">${gt}</span>`;
+  if(c){const err=haversine([c.lat,c.lon],[P.lat0,P.lon0]);
+    h+=`<div class="kv"><span>${ST.meta.live?"Erro vs. GPS":ST.meta.gps?"Distância do GPS atual":"Distância do centro"}</span><b>${fmtM(err)}</b></div><div class="kv"><span>Peso do melhor ponto</span><b>${Math.round(100*c.share)}%</b></div>`
+      +`<div class="kv"><span>Incerteza (90%)</span><b>±${fmtM(res.r90)}</b></div><div class="kv"><span>Local indicado</span><b>${c.lat.toFixed(5)}, ${c.lon.toFixed(5)}</b></div>`;}
+  $("verdict").innerHTML=h;$("why").textContent=gd;$("result").classList.remove("hidden");
+  $("mapPanel").classList.remove("hidden");drawMap();
+  $("specPanel").classList.remove("hidden");drawSpec();
+}
+function drawMap(){
+  const{P,res,tracks}=ST;
+  ensureMap();
+  if(layers)layers.remove();layers=L.layerGroup().addTo(map);
+  const ll=(x,y)=>enuToLL(x,y,P.lat0,P.lon0),sel=res&&res.cands[0],mk=new Map();if(sel)sel.as.forEach(a=>mk.set(a.k,a.e));
+  tracks.forEach((T,k)=>{const pts=[];for(let j=0;j<T.n;j+=4)pts.push(ll(T.e[j],T.nn[j]));
+    L.polyline(pts,{color:mk.has(k)?EVC[mk.get(k)]:"#51616e",weight:mk.has(k)?4:1.5,opacity:mk.has(k)?1:.6}).addTo(layers);});
+  L.circle([P.lat0,P.lon0],{radius:P.R,color:"#8fa1af",weight:1,dashArray:"5 5",fill:false}).addTo(layers);
+  L.circle([P.lat0,P.lon0],{radius:Math.max(10,ST.meta.acc||10),color:"#4fb8d8",weight:1,fillOpacity:.15}).addTo(layers);
+  L.circleMarker([P.lat0,P.lon0],{radius:7,color:"#fff",weight:2,fillColor:"#2f8fd8",fillOpacity:1}).addTo(layers).bindTooltip(ST.meta.live||ST.meta.gps?"GPS do celular":"Centro da busca");
+  const b=L.latLngBounds([[P.lat0,P.lon0]]);
+  if(res&&res.cands.length&&res.r90<P.R)L.circle([res.cands[0].lat,res.cands[0].lon],{radius:res.r90,color:"#e6edf2",weight:1.5,dashArray:"3 3",fill:false}).addTo(layers);
+  if(res)res.cands.forEach((c,i)=>{
+    L.marker([c.lat,c.lon],{icon:L.divIcon({className:"",html:`<div class="num">${i+1}</div>`,iconSize:[24,24],iconAnchor:[12,12]})}).addTo(layers)
+      .bindTooltip(`${i+1}: peso ${Math.round(100*c.share)}%, ${fmtM(haversine([c.lat,c.lon],[P.lat0,P.lon0]))} do centro`);b.extend([c.lat,c.lon]);});
+  if(res&&res.cands.length)map.fitBounds(b.pad(0.6),{maxZoom:15});else map.setView([P.lat0,P.lon0],12);
+  setTimeout(()=>map.invalidateSize(),50);
+}
+const CM=(()=>{const s=[[0,4,6,14],[.25,48,18,90],[.5,140,40,100],[.72,225,100,50],[.9,250,190,70],[1,252,250,200]],o=new Uint8Array(768);
+  for(let i=0;i<256;i++){const v=i/255;let k=0;while(k<s.length-2&&v>s[k+1][0])k++;const a=s[k],b=s[k+1],w=(v-a[0])/(b[0]-a[0]);for(let c=0;c<3;c++)o[i*3+c]=a[c+1]+w*(b[c+1]-a[c+1]);}return o;})();
+function drawSpec(){
+  const cv=$("spec"),r=cv.getBoundingClientRect(),dpr=window.devicePixelRatio||1;cv.width=r.width*dpr;cv.height=r.height*dpr;
+  const g=cv.getContext("2d");g.setTransform(dpr,0,0,dpr,0,0);const w=r.width,h=r.height,{S,frames,nb,binHz,hopS,t0}=ST.sp,fmax=ST.fmax,dur=ST.P.dur;
+  const im=document.createElement("canvas");im.width=frames;im.height=nb;const ig=im.getContext("2d"),id=ig.createImageData(frames,nb);
+  for(let f=0;f<frames;f++)for(let k=0;k<nb;k++){const v=Math.max(0,Math.min(255,Math.round((S[f*nb+k]-1)/22*255))),o=((nb-1-k)*frames+f)*4;id.data[o]=CM[v*3];id.data[o+1]=CM[v*3+1];id.data[o+2]=CM[v*3+2];id.data[o+3]=255;}
+  ig.putImageData(id,0,0);const top=nb-1-fmax/binHz;g.drawImage(im,0,top,frames,nb-top,0,0,w,h);
+  const X=t=>(t-t0)/hopS/frames*w,Y=f=>h-f/fmax*h;
+  const line=(t,f,col,lw,dash)=>{g.beginPath();g.strokeStyle=col;g.lineWidth=lw;g.setLineDash(dash||[]);t.forEach((tt,i)=>i?g.lineTo(X(tt),Y(f[i])):g.moveTo(X(tt),Y(f[i])));g.stroke();};
+  const inB=f=>f<=fmax&&(f>BANDS[0].hi)===(ST.sp.lo>=BANDS[0].hi);
+  ST.det.ridges.forEach(r=>{if(r.ev!==undefined&&inB(r.fmean))line(r.t,r.f,EVC[r.ev],2);});
+  ST.curves.forEach(c=>{if(c.pts.length&&inB(c.pts[c.pts.length>>1][1]))line(c.pts.map(p=>p[0]),c.pts.map(p=>p[1]),"#d8fbff",1.5,[6,4]);});
+  g.setLineDash([]);g.fillStyle="#aeb9c2";g.font="11px monospace";g.fillText(Math.round(fmax)+" Hz",4,12);g.fillText(Math.round(dur)+" s",w-36,h-4);
+}
+if(N){poll();if(N.fileMeta())setTimeout(window.onPicked,300);}else setStatus("Este arquivo precisa rodar dentro do app Doppler Geo para Android.",true);
+</script>
+</body>
+</html>
