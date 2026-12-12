@@ -2,7 +2,7 @@
    busca de localizacao. Extraido do artifact Doppler Geo; metodo do Argelius Doppler Lab (MIT).
    Requer globais setStatus(texto) e tick() definidas pela pagina. */
 "use strict";
-const CAP=3.0;
+const CAP=2.0;            // resíduo máximo, em % da frequência
 /* ---------- geodésia ---------- */
 const WA=6378137,WE2=6.6943799901413165e-3,D2R=Math.PI/180;
 function ecef(lat,lon,h){const p=lat*D2R,l=lon*D2R,s=Math.sin(p),n=WA/Math.sqrt(1-WE2*s*s);
@@ -17,7 +17,7 @@ function haversine(a,b){const R=6371008.8,dp=(b[0]-a[0])*D2R,dl=(b[1]-a[1])*D2R;
 
 /* ---------- áudio ---------- */
 function decimate(x,sr){
-  const D=sr<6000?1:Math.round(sr/4000); if(D===1)return{y:x,fs:sr};
+  const D=sr<12000?1:Math.round(sr/8000); if(D===1)return{y:x,fs:sr};
   const M=8*D,L=2*M+1,fc=0.45/D,h=new Float32Array(L);let s=0;
   for(let n=0;n<L;n++){const k=n-M,v=k===0?2*fc:Math.sin(2*Math.PI*fc*k)/(Math.PI*k);h[n]=v*(0.42-0.5*Math.cos(2*Math.PI*n/(L-1))+0.08*Math.cos(4*Math.PI*n/(L-1)));s+=h[n];}
   for(let n=0;n<L;n++)h[n]/=s;
@@ -75,31 +75,38 @@ function fitFlyby(t,f,c){
   return{v:p[0],d:p[1],tc:p[2],f0:p[3],rmse:Math.sqrt(s2/n),uCpa:p[2]+p[1]/c};
 }
 function detect(sp,thr,maxHz,c){
-  const{S,frames,nb,binHz,hopS,t0}=sp,kmin=Math.max(16,Math.ceil(30/binHz)),kmax=Math.min(nb-16,Math.floor(maxHz/binHz));
-  const fl=Math.round(6/binHz),active=[],done=[];
-  const finish=tr=>{const span=(tr.pts[tr.pts.length-1].i-tr.pts[0].i)*hopS;if(span>=10&&tr.pts.length>=0.5*span/hopS)done.push(tr);};
-  for(let f=0;f<frames;f++){
-    const b=f*nb,pk=[];
-    for(let k=kmin;k<kmax;k++){const v=S[b+k];if(v<3||v<=S[b+k-1]||v<S[b+k+1])continue;
-      let fa=0;for(let j=-2;j<=2;j++)fa+=S[b+k-fl+j]+S[b+k+fl+j];const ct=v-fa/10;if(ct<thr)continue;
-      const a=S[b+k-1],cc=S[b+k+1],dn=a-2*v+cc,off=dn<0?0.5*(a-cc)/dn:0;pk.push({f:(k+off)*binHz,c:ct,u:false});}
-    pk.sort((p,q)=>q.c-p.c);if(pk.length>30)pk.length=30;
-    active.sort((p,q)=>q.pts.length-p.pts.length);
-    for(const tr of active){const gap=f-tr.last,pred=tr.f+tr.sl*gap,tol=1.2+0.35*gap;let bi=-1,bd=tol;
-      for(let i=0;i<pk.length;i++){if(pk[i].u)continue;const d=Math.abs(pk[i].f-pred);if(d<bd){bd=d;bi=i;}}
-      if(bi>=0){const p=pk[bi];p.u=true;const s=(p.f-tr.f)/gap;tr.sl=Math.max(-2.5,Math.min(2.5,0.6*tr.sl+0.4*s));tr.f=p.f;tr.last=f;tr.pts.push({i:f,f:p.f,c:p.c});}}
-    for(let i=active.length-1;i>=0;i--)if(f-active[i].last>8){finish(active[i]);active.splice(i,1);}
-    for(const p of pk)if(!p.u&&p.c>=thr+2)active.push({f:p.f,sl:0,last:f,pts:[{i:f,f:p.f,c:p.c}]});
+  // Programação dinâmica local em frequência logarítmica: acha os trechos de tom mais fortes e
+  // contínuos (inclinação limitada), mesmo com falhas curtas, em qualquer faixa de 30 Hz a maxHz.
+  const{S,frames,nb,binHz,hopS,t0}=sp,DL=0.0015,f0=30,f1=Math.min(maxHz,(nb-20)*binHz);
+  const K=Math.floor(Math.log(f1/f0)/DL),W=5,bias=thr+2,pen=0.2;
+  const C=new Float32Array(frames*K),kf=new Float32Array(K);
+  for(let j=0;j<K;j++)kf[j]=f0*Math.exp(j*DL)/binHz;
+  for(let f=0;f<frames;f++){const b=f*nb;for(let j=0;j<K;j++){const k=kf[j],k0=Math.floor(k),w=k-k0,v=S[b+k0]*(1-w)+S[b+k0+1]*w;
+      const fk=Math.max(6/binHz,0.012*k);let fa=0;for(const m of[-1.15,-1,-0.85,0.85,1,1.15]){const kk=k+m*fk,q=Math.floor(kk);fa+=(q>0&&q<nb-1)?S[b+q]:0;}
+      C[f*K+j]=Math.min(25,v-fa/6);}}
+  const ridges=[],V=new Float32Array(K),Vn=new Float32Array(K),BP=new Int8Array(frames*K),ST=new Int32Array(K),STn=new Int32Array(K);
+  for(let it=0;it<8;it++){
+    V.fill(0);ST.fill(0);let best=0,bf=-1,bj=-1,bs=0;
+    for(let f=0;f<frames;f++){
+      for(let j=0;j<K;j++){let m=0,md=0;
+        for(let d=-W;d<=W;d++){const q=j+d;if(q<0||q>=K)continue;const v=V[q]-pen*Math.abs(d);if(v>m){m=v;md=d;}}
+        const v=m+C[f*K+j]-bias;
+        if(v>0){Vn[j]=v;BP[f*K+j]=md;STn[j]=m>0?ST[j+md]:f;}else{Vn[j]=0;BP[f*K+j]=0;STn[j]=f;}
+        if(Vn[j]>best){best=Vn[j];bf=f;bj=j;bs=STn[j];}}
+      V.set(Vn);ST.set(STn);}
+    if(bf<0)break;
+    const path=[];for(let f=bf,j=bj;f>=bs&&j>=0&&j<K;f--){path.push([f,j]);j+=BP[f*K+j];}
+    path.reverse();
+    const span=(path[path.length-1][0]-path[0][0])*hopS;
+    // mascara o trecho para a próxima iteração
+    for(const[pf,pj]of path)for(let q=Math.max(0,pj-12);q<Math.min(K,pj+13);q++)C[pf*K+q]=-10;
+    if(span<10||best<span/hopS*2)continue;
+    const t=path.map(p=>t0+p[0]*hopS),fr=path.map(p=>f0*Math.exp(p[1]*DL));
+    const n=fr.length,q3=Math.max(3,Math.floor(n/5)),med=a=>{const z=a.slice().sort((x,y)=>x-y);return z[z.length>>1];};
+    const fa=med(fr.slice(0,q3)),fb=med(fr.slice(n-q3)),fm=(fa+fb)/2,r={t,f:fr,q:best,flyby:false,fmean:fm};
+    if(fa-fb>=Math.max(2,0.03*fm)){const fit=fitFlyby(t,fr,c);if(fit.rmse<=0.01*fm+1&&fit.v>=15){r.flyby=true;r.fit=fit;}}
+    ridges.push(r);
   }
-  active.forEach(finish);
-  const ridges=[];
-  for(const tr of done){const n=tr.pts.length,q=Math.max(3,Math.floor(n/5));
-    const med=a=>{const s=a.map(p=>p.f).sort((x,y)=>x-y);return s[s.length>>1];};
-    const fa=med(tr.pts.slice(0,q)),fb=med(tr.pts.slice(n-q)),fm=(fa+fb)/2;
-    const t=tr.pts.map(p=>t0+p.i*hopS),f=tr.pts.map(p=>p.f),q0=tr.pts.reduce((s,p)=>s+p.c,0);
-    const r={t,f,q:q0,flyby:false,fmean:fm};
-    if(fa-fb>=Math.max(2,0.03*fm)){const fit=fitFlyby(t,f,c);if(fit.rmse<=1.5&&fit.v>=15){r.flyby=true;r.fit=fit;}}
-    ridges.push(r);}
   // agrupa harmônicos do mesmo sobrevoo
   const fly=ridges.filter(r=>r.flyby).sort((a,b)=>b.q-a.q),events=[];
   for(const r of fly){let hit=null;
@@ -209,7 +216,7 @@ function makeSolver(tracks,events,P){
     let j=lo,s=0,s2=0,m=0;
     for(let i=0;i<L;i++){const x=u[i]+tau;if(x<a0||x>a1)continue;while(j<n-2&&ta[j+1]<x)j++;
       const v=lr[j]+(lr[j+1]-lr[j])*(x-ta[j])/(ta[j+1]-ta[j]),d=y[i]-v;s+=d;s2+=d*d;m++;}
-    if(m<Math.max(8,0.7*L))return null;const mu=s/m;return{rms:Math.sqrt(Math.max(0,s2/m-mu*mu))*r.fmean,f0:Math.exp(mu),m};
+    if(m<Math.max(8,0.7*L))return null;const mu=s/m;return{rms:Math.sqrt(Math.max(0,s2/m-mu*mu))*100,f0:Math.exp(mu),m};
   }
   function evalEvent(T,ev,tau){const a=evalRidge(T,ev.fitR[0],tau);if(!a)return Infinity;let s=a.rms*a.rms*a.m,m=a.m;
     if(ev.fitR[1]){const b=evalRidge(T,ev.fitR[1],tau);if(b){s+=b.rms*b.rms*b.m;m+=b.m;}}return Math.sqrt(s/m);}
@@ -271,7 +278,7 @@ async function locate(tracks,events,P){
     patches.push({cells,best});setStatus("Refinamento fino…");await tick();}
   const g=patches.reduce((a,b)=>a.best.chi<b.best.chi?a:b).best;
   const wsum=g.as.reduce((s,a)=>s+events[a.e].w,0),rb=Math.sqrt(g.as.reduce((s,a)=>s+events[a.e].w*a.rms*a.rms,0)/Math.max(1e-9,wsum));
-  const sigma=Math.max(0.7,rb);let tot=0;
+  const sigma=Math.max(0.4,rb);let tot=0;
   for(const p of patches){p.L=p.cells.map(c=>Math.exp(-(c.chi-g.chi)/(2*sigma*sigma)));p.mass=p.L.reduce((a,b)=>a+b,0);tot+=p.mass;}
   let cands=patches.filter(p=>p.best.as.length).map(p=>{const srt=p.L.slice().sort((a,b)=>b-a);let acc=0,k=0;while(k<srt.length&&acc<0.9*p.mass)acc+=srt[k++];
     const ll=enuToLL(p.best.x,p.best.y,P.lat0,P.lon0);

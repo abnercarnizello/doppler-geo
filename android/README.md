@@ -27,3 +27,13 @@ versões novas instalem por cima das antigas. Não serve para publicação em lo
 
 Dados de aeronaves: adsb.lol, ODbL 1.0. Mapa: © OpenStreetMap. Leaflet 1.9.4 (BSD-2-Clause).
 Método: Argelius Doppler Lab (MIT).
+
+## Fluxo (v0.2)
+
+Escolha um áudio (ou compartilhe de outro app para o Doppler Geo). O app lê o horário do nome do arquivo (`Voz_AAMMDD_HHMMSS`, `AAAAMMDD_HHMMSS`), dos metadados MP4 ou da data do arquivo, com campo para corrigir; usa a posição atual como região (editável) e escolhe sozinho a fonte de tráfego:
+
+1. o tráfego que o próprio app guarda enquanto está aberto (adsb.lol, últimos 60 min, ao redor da posição);
+2. o OpenSky, com conta gratuita (client id/secret), para áudios de até 1 hora atrás;
+3. um arquivo de trilhas carregado à mão, para áudios mais antigos.
+
+Não há fonte gratuita e automática para horários passados arbitrários: o arquivo diário do adsb.lol sai no dia seguinte (~4 GB, mundo todo) e a API do adsb.lol para clientes automáticos exige chave.
