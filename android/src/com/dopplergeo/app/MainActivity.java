@@ -2,40 +2,73 @@ package com.dopplergeo.app;
 
 import android.Manifest;
 import android.app.Activity;
+import android.content.Intent;
 import android.content.pm.PackageManager;
+import android.database.Cursor;
 import android.location.Location;
 import android.location.LocationListener;
 import android.location.LocationManager;
 import android.media.AudioFormat;
 import android.media.AudioManager;
 import android.media.AudioRecord;
+import android.media.MediaCodec;
+import android.media.MediaExtractor;
+import android.media.MediaFormat;
+import android.media.MediaMetadataRetriever;
 import android.media.MediaRecorder;
+import android.net.Uri;
 import android.os.Bundle;
 import android.os.Looper;
 import android.util.Base64;
 import android.view.WindowManager;
 import android.webkit.JavascriptInterface;
 import android.webkit.WebSettings;
+import android.webkit.WebResourceRequest;
+import android.webkit.WebResourceResponse;
 import android.webkit.WebView;
+import android.webkit.WebViewClient;
 
 import org.json.JSONArray;
 import org.json.JSONObject;
 
+import java.io.BufferedOutputStream;
+import java.io.ByteArrayInputStream;
 import java.io.ByteArrayOutputStream;
+import java.io.File;
+import java.io.FileInputStream;
+import java.io.FileOutputStream;
 import java.io.InputStream;
+import java.io.OutputStream;
 import java.net.HttpURLConnection;
 import java.net.URL;
+import java.nio.ByteBuffer;
+import java.nio.ByteOrder;
+import java.nio.ShortBuffer;
 import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.Locale;
 
 /**
  * Doppler Geo: grava audio cru do microfone e, ao mesmo tempo, guarda posicoes ADS-B ao redor
  * (api.adsb.lol v2) para que a pagina em assets/ localize a gravacao pelas curvas de Doppler.
+ * Tambem recebe um audio ja gravado (seletor de arquivos ou "compartilhar com"), decodifica-o e
+ * baixa o historico ADS-B da hora da gravacao (fatias de meia hora do globe.adsb.fi).
+ *
+ * A pagina e servida de https://dopplergeo.local/ por shouldInterceptRequest, que tambem entrega
+ * o audio decodificado (/audio.pcm) e as fatias do historico (/heat/...), tudo na mesma origem.
  */
 public class MainActivity extends Activity {
     private static final int RATE = 16000;
     private static final long KEEP_MS = 15 * 60 * 1000L;
     private static final int RADIUS_NM = 25;
+    private static final String HOST = "dopplergeo.local";
+    private static final String HEAT = "https://globe.adsb.fi/globe_history/";
+    private static final String UA = "DopplerGeo/0.2 (Android)";
+    private static final int PCM_RATE = 16000;
+    private static final int MAX_FILE_S = 20 * 60;
+    private static final int PICK = 7;
+
+    private volatile Uri picked;
 
     private WebView web;
     private LocationManager lm;
@@ -74,10 +107,223 @@ public class MainActivity extends Activity {
         ws.setDomStorageEnabled(true);
         ws.setAllowFileAccess(true);
         web.addJavascriptInterface(new Bridge(), "Native");
+        web.setWebViewClient(new WebViewClient() {
+            @Override public WebResourceResponse shouldInterceptRequest(WebView v, WebResourceRequest r) {
+                return HOST.equals(r.getUrl().getHost()) ? serve(r.getUrl().getPath()) : null;
+            }
+        });
         setContentView(web);
-        web.loadUrl("file:///android_asset/index.html");
+        take(getIntent());
+        web.loadUrl("https://" + HOST + "/index.html");
         askPerms();
         if (granted(Manifest.permission.ACCESS_FINE_LOCATION) || granted(Manifest.permission.ACCESS_COARSE_LOCATION)) startServices();
+    }
+
+    @Override
+    protected void onNewIntent(Intent i) {
+        super.onNewIntent(i);
+        if (take(i)) announce();
+    }
+
+    /** Audio recebido por "compartilhar com" ou "abrir com". */
+    private boolean take(Intent i) {
+        if (i == null) return false;
+        Uri u = null;
+        if (Intent.ACTION_SEND.equals(i.getAction())) u = i.getParcelableExtra(Intent.EXTRA_STREAM);
+        else if (Intent.ACTION_VIEW.equals(i.getAction())) u = i.getData();
+        if (u == null) return false;
+        picked = u;
+        return true;
+    }
+
+    @Override
+    protected void onActivityResult(int req, int res, Intent data) {
+        if (req == PICK && res == RESULT_OK && data != null && data.getData() != null) {
+            picked = data.getData();
+            announce();
+        }
+    }
+
+    private void announce() {
+        runOnUiThread(new Runnable() { public void run() { web.evaluateJavascript("window.onPicked&&window.onPicked()", null); } });
+    }
+
+    /** Nome, data de modificacao e data/duracao dos metadados do arquivo escolhido. */
+    private String fileMeta() {
+        Uri u = picked;
+        if (u == null) return "";
+        JSONObject o = new JSONObject();
+        try {
+            String name = u.getLastPathSegment();
+            long mod = 0;
+            try (Cursor c = getContentResolver().query(u, null, null, null, null)) {
+                if (c != null && c.moveToFirst()) {
+                    int i = c.getColumnIndex("_display_name");
+                    if (i >= 0 && c.getString(i) != null) name = c.getString(i);
+                    i = c.getColumnIndex("last_modified");
+                    if (i >= 0) mod = c.getLong(i);
+                    if (mod == 0) { i = c.getColumnIndex("date_modified"); if (i >= 0) mod = c.getLong(i) * 1000L; }
+                }
+            } catch (Exception ignored) {}
+            if (mod == 0 && "file".equals(u.getScheme())) mod = new File(u.getPath()).lastModified();
+            o.put("name", name == null ? "" : name);
+            o.put("modifiedMs", mod);
+            MediaMetadataRetriever r = new MediaMetadataRetriever();
+            try {
+                r.setDataSource(this, u);
+                String d = r.extractMetadata(MediaMetadataRetriever.METADATA_KEY_DATE);
+                String ms = r.extractMetadata(MediaMetadataRetriever.METADATA_KEY_DURATION);
+                if (d != null) o.put("date", d);
+                if (ms != null) o.put("durationMs", Long.parseLong(ms));
+            } catch (Exception e) {
+                o.put("metaErr", String.valueOf(e.getMessage()));
+            } finally {
+                try { r.release(); } catch (Exception ignored) {}
+            }
+        } catch (Exception ignored) {}
+        return o.toString();
+    }
+
+    private WebResourceResponse respond(int code, String reason, String mime, InputStream body, HashMap<String, String> extra) {
+        HashMap<String, String> h = new HashMap<>();
+        h.put("Access-Control-Allow-Origin", "*");
+        h.put("Cache-Control", "no-store");
+        if (extra != null) { h.putAll(extra); h.put("Access-Control-Expose-Headers", "X-Rate"); }
+        return new WebResourceResponse(mime, null, code, reason, h, body == null ? new ByteArrayInputStream(new byte[0]) : body);
+    }
+
+    private WebResourceResponse fail(int code, String msg) {
+        return respond(code, "Error", "text/plain", new ByteArrayInputStream(msg.getBytes()), null);
+    }
+
+    /** Roda fora da thread de interface (thread de rede do WebView); pode bloquear. */
+    private WebResourceResponse serve(String path) {
+        try {
+            if (path == null || path.equals("/")) path = "/index.html";
+            if (path.equals("/audio.pcm")) {
+                File f = new File(getCacheDir(), "audio.pcm");
+                int rate = decode(picked, f);
+                HashMap<String, String> h = new HashMap<>();
+                h.put("X-Rate", String.valueOf(rate));
+                return respond(200, "OK", "application/octet-stream", new FileInputStream(f), h);
+            }
+            if (path.startsWith("/heat/")) {
+                String rel = path.substring(6);
+                if (!rel.matches("\\d{4}/\\d{2}/\\d{2}/heatmap/\\d{2}\\.bin\\.ttf")) return fail(400, "caminho inválido");
+                File f = new File(getCacheDir(), "heat_" + rel.replace('/', '_'));
+                if (!f.exists() || f.length() == 0) {
+                    int code = download(HEAT + rel, f);
+                    if (code != 200) return fail(code == 404 ? 404 : 502, "globe.adsb.fi respondeu HTTP " + code);
+                }
+                return respond(200, "OK", "application/octet-stream", new FileInputStream(f), null);
+            }
+            String name = path.substring(1);
+            if (name.contains("..") || name.contains("/")) return fail(404, "não encontrado");
+            String mime = name.endsWith(".html") ? "text/html" : name.endsWith(".js") ? "application/javascript" : name.endsWith(".css") ? "text/css" : "application/octet-stream";
+            return respond(200, "OK", mime, getAssets().open(name), null);
+        } catch (java.io.FileNotFoundException e) {
+            return fail(404, "não encontrado");
+        } catch (Exception e) {
+            return fail(500, e.getClass().getSimpleName() + ": " + e.getMessage());
+        }
+    }
+
+    private int download(String url, File out) throws Exception {
+        File[] old = getCacheDir().listFiles();
+        if (old != null) for (File f : old)
+            if (f.getName().startsWith("heat_") && System.currentTimeMillis() - f.lastModified() > 3 * 86400000L) f.delete();
+        HttpURLConnection c = (HttpURLConnection) new URL(url).openConnection();
+        File tmp = new File(out.getPath() + ".part");
+        try {
+            c.setConnectTimeout(10000);
+            c.setReadTimeout(30000);
+            c.setRequestProperty("User-Agent", UA);
+            int code = c.getResponseCode();
+            if (code != 200) return code;
+            try (InputStream in = c.getInputStream(); OutputStream o = new BufferedOutputStream(new FileOutputStream(tmp))) {
+                byte[] buf = new byte[65536];
+                int n;
+                long total = 0;
+                while ((n = in.read(buf)) > 0) {
+                    o.write(buf, 0, n);
+                    total += n;
+                    if (total > 80_000_000L) throw new Exception("fatia grande demais");
+                }
+            }
+            if (!tmp.renameTo(out)) throw new Exception("não foi possível gravar o cache");
+            return 200;
+        } finally {
+            c.disconnect();
+            tmp.delete();
+        }
+    }
+
+    /** Decodifica o audio para PCM 16 bits mono em ~16 kHz (media de blocos inteiros) e devolve a taxa. */
+    private int decode(Uri u, File out) throws Exception {
+        if (u == null) throw new Exception("nenhum arquivo escolhido");
+        MediaExtractor ex = new MediaExtractor();
+        MediaCodec codec = null;
+        try (OutputStream o = new BufferedOutputStream(new FileOutputStream(out), 1 << 16)) {
+            ex.setDataSource(this, u, null);
+            MediaFormat fmt = null;
+            for (int i = 0; i < ex.getTrackCount(); i++) {
+                MediaFormat f = ex.getTrackFormat(i);
+                String m = f.getString(MediaFormat.KEY_MIME);
+                if (m != null && m.startsWith("audio/")) { ex.selectTrack(i); fmt = f; break; }
+            }
+            if (fmt == null) throw new Exception("o arquivo não tem faixa de áudio");
+            codec = MediaCodec.createDecoderByType(fmt.getString(MediaFormat.KEY_MIME));
+            codec.configure(fmt, null, null, 0);
+            codec.start();
+            int rate = fmt.getInteger(MediaFormat.KEY_SAMPLE_RATE), ch = fmt.getInteger(MediaFormat.KEY_CHANNEL_COUNT);
+            int dec = Math.max(1, rate / PCM_RATE);
+            MediaCodec.BufferInfo info = new MediaCodec.BufferInfo();
+            boolean inEnd = false, outEnd = false;
+            long acc = 0, written = 0;
+            int cnt = 0;
+            byte[] two = new byte[2];
+            while (!outEnd) {
+                if (!inEnd) {
+                    int ii = codec.dequeueInputBuffer(10000);
+                    if (ii >= 0) {
+                        int n = ex.readSampleData(codec.getInputBuffer(ii), 0);
+                        if (n < 0) { codec.queueInputBuffer(ii, 0, 0, 0, MediaCodec.BUFFER_FLAG_END_OF_STREAM); inEnd = true; }
+                        else { codec.queueInputBuffer(ii, 0, n, ex.getSampleTime(), 0); ex.advance(); }
+                    }
+                }
+                int oi = codec.dequeueOutputBuffer(info, 10000);
+                if (oi == MediaCodec.INFO_OUTPUT_FORMAT_CHANGED) {
+                    MediaFormat of = codec.getOutputFormat();
+                    rate = of.getInteger(MediaFormat.KEY_SAMPLE_RATE);
+                    ch = of.getInteger(MediaFormat.KEY_CHANNEL_COUNT);
+                    dec = Math.max(1, rate / PCM_RATE);
+                } else if (oi >= 0) {
+                    ByteBuffer b = codec.getOutputBuffer(oi);
+                    b.position(info.offset);
+                    b.limit(info.offset + info.size);
+                    ShortBuffer sb = b.order(ByteOrder.LITTLE_ENDIAN).asShortBuffer();
+                    int frames = sb.remaining() / ch;
+                    for (int i = 0; i < frames; i++) {
+                        int v = 0;
+                        for (int k = 0; k < ch; k++) v += sb.get();
+                        acc += v / ch;
+                        if (++cnt == dec) {
+                            int m = (int) (acc / dec);
+                            two[0] = (byte) m; two[1] = (byte) (m >> 8);
+                            o.write(two);
+                            acc = 0; cnt = 0; written++;
+                        }
+                    }
+                    codec.releaseOutputBuffer(oi, false);
+                    if ((info.flags & MediaCodec.BUFFER_FLAG_END_OF_STREAM) != 0) outEnd = true;
+                    if (written > (long) MAX_FILE_S * rate / dec) outEnd = true;
+                }
+            }
+            return rate / dec;
+        } finally {
+            if (codec != null) { try { codec.stop(); } catch (Exception ignored) {} codec.release(); }
+            ex.release();
+        }
     }
 
     private boolean granted(String p) {
@@ -140,7 +386,7 @@ public class MainActivity extends Activity {
             c = (HttpURLConnection) new URL(u).openConnection();
             c.setConnectTimeout(8000);
             c.setReadTimeout(10000);
-            c.setRequestProperty("User-Agent", "DopplerGeo/0.1 (Android)");
+            c.setRequestProperty("User-Agent", UA);
             c.setRequestProperty("Accept", "application/json");
             int code = c.getResponseCode();
             if (code == 429) {
@@ -251,6 +497,18 @@ public class MainActivity extends Activity {
                 return o.toString();
             } catch (Exception e) { return "{}"; }
         }
+
+        @JavascriptInterface
+        public void pick() {
+            Intent i = new Intent(Intent.ACTION_OPEN_DOCUMENT);
+            i.addCategory(Intent.CATEGORY_OPENABLE);
+            i.setType("*/*");
+            i.putExtra(Intent.EXTRA_MIME_TYPES, new String[]{"audio/*", "video/*", "application/ogg"});
+            try { startActivityForResult(i, PICK); } catch (Exception e) { lastErr = "sem seletor de arquivos neste aparelho"; }
+        }
+
+        @JavascriptInterface
+        public String fileMeta() { return MainActivity.this.fileMeta(); }
 
         @JavascriptInterface
         public void askPermissions() { runOnUiThread(new Runnable() { public void run() { askPerms(); } }); }
