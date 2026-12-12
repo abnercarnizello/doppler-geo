@@ -43,18 +43,11 @@ import java.util.Locale;
  */
 public class MainActivity extends Activity {
     private static final int RATE = 16000;
-    private static final long KEEP_MS = 60 * 60 * 1000L;
-    private static final int RADIUS_NM = 25;
 
     private WebView web;
     private LocationManager lm;
     private volatile Location loc;
 
-    private final ArrayList<String> snaps = new ArrayList<>();
-    private final ArrayList<Long> snapTimes = new ArrayList<>();
-    private volatile boolean polling = false;
-    private volatile int pollMs = 10000;
-    private volatile int lastCount = -1;
     private volatile String lastErr = "";
 
     private volatile boolean recording = false;
@@ -76,6 +69,8 @@ public class MainActivity extends Activity {
     @Override
     protected void onCreate(Bundle state) {
         super.onCreate(state);
+        prefs = getSharedPreferences("dg", MODE_PRIVATE);
+        Store.init(this);
         getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
         web = new WebView(this);
         WebSettings ws = web.getSettings();
@@ -85,10 +80,9 @@ public class MainActivity extends Activity {
         web.addJavascriptInterface(new Bridge(), "Native");
         setContentView(web);
         web.loadUrl("file:///android_asset/index.html");
-        prefs = getSharedPreferences("dg", MODE_PRIVATE);
         handleIntent(getIntent());
         askPerms();
-        if (granted(Manifest.permission.ACCESS_FINE_LOCATION) || granted(Manifest.permission.ACCESS_COARSE_LOCATION)) startServices();
+        startServices();
     }
 
     @Override
@@ -237,14 +231,17 @@ public class MainActivity extends Activity {
         }
     }
 
+    private static boolean l_has(Location l) { return l != null; }
+
     private boolean granted(String p) {
         return checkSelfPermission(p) == PackageManager.PERMISSION_GRANTED;
     }
 
     private void askPerms() {
         ArrayList<String> need = new ArrayList<>();
-        for (String p : new String[]{Manifest.permission.RECORD_AUDIO, Manifest.permission.ACCESS_FINE_LOCATION, Manifest.permission.ACCESS_COARSE_LOCATION})
+        for (String p : new String[]{Manifest.permission.ACCESS_FINE_LOCATION, Manifest.permission.ACCESS_COARSE_LOCATION})
             if (!granted(p)) need.add(p);
+        if (android.os.Build.VERSION.SDK_INT >= 33 && !granted("android.permission.POST_NOTIFICATIONS")) need.add("android.permission.POST_NOTIFICATIONS");
         if (!need.isEmpty()) requestPermissions(need.toArray(new String[0]), 1);
     }
 
@@ -267,84 +264,16 @@ public class MainActivity extends Activity {
                 }
             }
         }
-        if (!polling) {
-            polling = true;
-            new Thread(new Runnable() { public void run() { pollLoop(); } }, "adsb").start();
-        }
+        Store.init(this);
+        if (prefs.getBoolean("watch", true)) CaptureService.start(this);
     }
 
     private void offer(Location l) {
         Location cur = loc;
         if (cur == null || LocationManager.GPS_PROVIDER.equals(l.getProvider())
                 || l.getAccuracy() <= cur.getAccuracy() + 20 || l.getTime() - cur.getTime() > 30000) loc = l;
-    }
-
-    private void pollLoop() {
-        while (polling) {
-            long t0 = System.currentTimeMillis();
-            Location l = loc;
-            if (l != null) fetch(l);
-            prune();
-            long wait = pollMs - (System.currentTimeMillis() - t0);
-            try { Thread.sleep(Math.max(500, wait)); } catch (InterruptedException e) { return; }
-        }
-    }
-
-    private void fetch(Location l) {
-        HttpURLConnection c = null;
-        try {
-            String u = String.format(Locale.US, "https://api.adsb.lol/v2/point/%.5f/%.5f/%d", l.getLatitude(), l.getLongitude(), RADIUS_NM);
-            c = (HttpURLConnection) new URL(u).openConnection();
-            c.setConnectTimeout(8000);
-            c.setReadTimeout(10000);
-            c.setRequestProperty("User-Agent", "DopplerGeo/0.1 (Android)");
-            c.setRequestProperty("Accept", "application/json");
-            int code = c.getResponseCode();
-            if (code == 429) {
-                pollMs = Math.min(30000, pollMs + 5000);
-                lastErr = "adsb.lol limitou as consultas; intervalo agora " + pollMs / 1000 + " s";
-                return;
-            }
-            if (code != 200) { lastErr = "adsb.lol respondeu HTTP " + code; return; }
-            InputStream in = c.getInputStream();
-            ByteArrayOutputStream b = new ByteArrayOutputStream();
-            byte[] buf = new byte[16384];
-            int n;
-            while ((n = in.read(buf)) > 0) {
-                b.write(buf, 0, n);
-                if (b.size() > 8_000_000) throw new Exception("resposta grande demais");
-            }
-            String body = b.toString("UTF-8");
-            JSONObject o = new JSONObject(body);
-            JSONArray ac = o.optJSONArray("ac");
-            if (ac == null || !o.has("now")) { lastErr = "resposta inesperada do adsb.lol"; return; }
-            lastCount = ac.length();
-            JSONArray keep = new JSONArray();
-            for (int i = 0; i < ac.length(); i++) {
-                JSONObject a = ac.optJSONObject(i);
-                if (a == null || !a.has("lat") || !a.has("lon")) continue;
-                JSONObject k = new JSONObject();
-                for (String f : new String[]{"hex", "lat", "lon", "alt_geom", "alt_baro", "seen_pos"}) if (a.has(f)) k.put(f, a.get(f));
-                keep.put(k);
-            }
-            JSONObject snap = new JSONObject();
-            snap.put("now", o.get("now"));
-            snap.put("ac", keep);
-            synchronized (snaps) { snaps.add(snap.toString()); snapTimes.add(System.currentTimeMillis()); }
-            lastErr = "";
-        } catch (Exception e) {
-            lastErr = "sem conexão com adsb.lol (" + e.getClass().getSimpleName() + ")";
-        } finally {
-            if (c != null) c.disconnect();
-        }
-    }
-
-    private void prune() {
-        long now = System.currentTimeMillis();
-        long keepFrom = recording || recSamples > 0 ? Math.min(now - KEEP_MS, recStartMs - 5 * 60 * 1000L) : now - KEEP_MS;
-        synchronized (snaps) {
-            while (!snapTimes.isEmpty() && snapTimes.get(0) < keepFrom) { snapTimes.remove(0); snaps.remove(0); }
-        }
+        if (prefs != null && (!prefs.contains("lat") || Math.abs(prefs.getFloat("lat", 0) - l.getLatitude()) > 0.01 || Math.abs(prefs.getFloat("lon", 0) - l.getLongitude()) > 0.01))
+            prefs.edit().putFloat("lat", (float) l.getLatitude()).putFloat("lon", (float) l.getLongitude()).apply();
     }
 
     private void recordLoop() {
@@ -386,7 +315,6 @@ public class MainActivity extends Activity {
 
     @Override
     protected void onDestroy() {
-        polling = false;
         recording = false;
         if (lm != null) lm.removeUpdates(listener);
         super.onDestroy();
@@ -400,7 +328,6 @@ public class MainActivity extends Activity {
                 Location l = loc;
                 o.put("micOk", granted(Manifest.permission.RECORD_AUDIO));
                 o.put("now", System.currentTimeMillis());
-                o.put("pollS", pollMs / 1000);
                 o.put("gpsOk", granted(Manifest.permission.ACCESS_FINE_LOCATION) || granted(Manifest.permission.ACCESS_COARSE_LOCATION));
                 o.put("fix", l != null);
                 if (l != null) {
@@ -408,24 +335,25 @@ public class MainActivity extends Activity {
                     o.put("acc", l.getAccuracy()); o.put("hasAlt", l.hasAltitude());
                     if (l.hasAltitude()) o.put("alt", l.getAltitude());
                 }
-                long now = System.currentTimeMillis();
-                synchronized (snaps) {
-                    o.put("snaps", snaps.size());
-                    o.put("historyS", snapTimes.isEmpty() ? 0 : (now - snapTimes.get(0)) / 1000);
-                    o.put("bufFrom", snapTimes.isEmpty() ? 0 : snapTimes.get(0));
-                    o.put("bufTo", snapTimes.isEmpty() ? 0 : snapTimes.get(snapTimes.size() - 1));
-                }
-                o.put("aircraft", lastCount);
+                o.put("watch", prefs.getBoolean("watch", true));
+                o.put("snaps", Store.size());
+                o.put("bufFrom", Store.oldest());
+                o.put("bufTo", Store.newest());
+                o.put("aircraft", Store.lastCount);
+                if (!l_has(l) && prefs.contains("lat")) { o.put("lastLat", prefs.getFloat("lat", 0)); o.put("lastLon", prefs.getFloat("lon", 0)); }
                 o.put("recording", recording);
                 o.put("elapsedS", recording ? (double) recSamples / RATE : 0);
                 o.put("level", level);
-                o.put("err", recErr.isEmpty() ? lastErr : recErr);
+                o.put("err", recErr.isEmpty() ? (lastErr.isEmpty() ? Store.lastErr : lastErr) : recErr);
                 return o.toString();
             } catch (Exception e) { return "{}"; }
         }
 
         @JavascriptInterface
         public void askPermissions() { runOnUiThread(new Runnable() { public void run() { askPerms(); } }); }
+
+        @JavascriptInterface
+        public void askMic() { runOnUiThread(new Runnable() { public void run() { requestPermissions(new String[]{Manifest.permission.RECORD_AUDIO}, 2); } }); }
 
         @JavascriptInterface
         public String start() {
@@ -519,12 +447,52 @@ public class MainActivity extends Activity {
         public String openSkyData() { String d = osData; osData = "[]"; return d; }
 
         @JavascriptInterface
-        public String adsb() {
-            StringBuilder b = new StringBuilder("[");
-            synchronized (snaps) {
-                for (int i = 0; i < snaps.size(); i++) { if (i > 0) b.append(','); b.append(snaps.get(i)); }
-            }
-            return b.append(']').toString();
+        public String adsb(double a, double b) { return Store.range((long) a, (long) b); }
+
+        @JavascriptInterface
+        public String cover(double a, double b) {
+            long[] c = Store.cover((long) a, (long) b);
+            return "{\"n\":" + c[0] + ",\"gap\":" + c[1] + ",\"first\":" + c[2] + ",\"last\":" + c[3] + "}";
+        }
+
+        @JavascriptInterface
+        public void setWatch(boolean on) {
+            prefs.edit().putBoolean("watch", on).apply();
+            if (on) CaptureService.start(MainActivity.this); else stopService(new Intent(MainActivity.this, CaptureService.class));
+        }
+
+        @JavascriptInterface
+        public String geocode(double lat, double lon) {
+            try {
+                java.util.List<android.location.Address> r = new android.location.Geocoder(MainActivity.this, new Locale("pt", "BR")).getFromLocation(lat, lon, 1);
+                if (r == null || r.isEmpty()) return "";
+                android.location.Address a = r.get(0);
+                StringBuilder b = new StringBuilder();
+                for (String p : new String[]{a.getThoroughfare(), a.getSubLocality(), a.getSubAdminArea() != null ? a.getSubAdminArea() : a.getLocality()})
+                    if (p != null && !p.isEmpty() && b.indexOf(p) < 0) { if (b.length() > 0) b.append(", "); b.append(p); }
+                return b.toString();
+            } catch (Exception e) { return ""; }
+        }
+
+        @JavascriptInterface
+        public String geocodeName(String q) {
+            try {
+                java.util.List<android.location.Address> r = new android.location.Geocoder(MainActivity.this, new Locale("pt", "BR")).getFromLocationName(q, 1);
+                if (r == null || r.isEmpty()) return "";
+                android.location.Address a = r.get(0);
+                JSONObject o = new JSONObject();
+                o.put("lat", a.getLatitude()); o.put("lon", a.getLongitude());
+                String lbl = a.getMaxAddressLineIndex() >= 0 ? a.getAddressLine(0) : q;
+                o.put("label", lbl == null ? q : lbl);
+                return o.toString();
+            } catch (Exception e) { return ""; }
+        }
+
+        @JavascriptInterface
+        public void openMap(double lat, double lon) {
+            try {
+                startActivity(new Intent(Intent.ACTION_VIEW, Uri.parse(String.format(Locale.US, "geo:%.6f,%.6f?q=%.6f,%.6f(Doppler Geo)", lat, lon, lat, lon))));
+            } catch (Exception e) { lastErr = "nenhum app de mapas instalado"; }
         }
     }
 }

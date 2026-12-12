@@ -33,7 +33,10 @@ button:disabled{opacity:.45;cursor:default}
 .row{display:flex;gap:10px;align-items:center;flex-wrap:wrap}
 .share{margin:0;color:var(--muted);font-size:14px}
 .strip{display:flex;flex-direction:column;gap:6px;font-size:14px;color:var(--muted)}
-.strip div{display:flex;gap:8px;align-items:center}
+.strip div,.strip label{display:flex;gap:8px;align-items:center;min-height:28px}
+.strip input{width:22px;height:22px;min-height:0;padding:0}
+.addr{font-size:20px;font-weight:600;line-height:1.3;margin:0 0 4px}
+.addr small{display:block;font-size:13px;font-weight:400;color:var(--muted)}
 .dot{width:8px;height:8px;border-radius:50%;background:var(--line2);flex:none}
 .dot.ok{background:var(--good)}.dot.wait{background:var(--warn)}.dot.bad{background:var(--bad)}
 .panel{background:var(--panel);border:1px solid var(--line);border-radius:var(--r);padding:16px}
@@ -52,6 +55,7 @@ input::placeholder{color:#7d8f9c}
 .three input{grid-column:1/-1}
 .two input,.three input{min-width:0}
 select{width:auto;padding-right:8px}
+.traffic:empty{display:none}
 .traffic{display:flex;gap:10px;align-items:flex-start;font-size:14px;margin:0 0 16px;padding:12px;border-radius:10px;background:var(--raise)}
 .traffic .dot{margin-top:7px}
 .traffic p{margin:0}
@@ -89,13 +93,13 @@ footer p{margin:0}
 <main>
   <header>
     <h1>Doppler Geo</h1>
-    <p>Mande um áudio com avião passando. O app diz onde ele foi gravado.</p>
+    <p>Envie um áudio com avião passando, diga mais ou menos onde foi, e o app devolve o endereço.</p>
   </header>
 
   <section id="start">
     <button type="button" class="primary" id="pick" disabled>
       <svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M9 18V5l11-2v13"/><circle cx="6" cy="18" r="3"/><circle cx="17" cy="16" r="3"/></svg>
-      Escolher áudio
+      Enviar áudio
     </button>
     <p class="share" style="margin-top:10px">Ou, no WhatsApp ou no gravador, use <b>Compartilhar → Doppler Geo</b>.</p>
     <div class="row" style="margin-top:12px">
@@ -109,27 +113,32 @@ footer p{margin:0}
 
   <div class="strip" aria-live="polite">
     <div><i class="dot" id="dGps"></i><span id="tGps">Localização…</span></div>
-    <div><i class="dot" id="dAir"></i><span id="tAir">Tráfego aéreo…</span></div>
+    <label><i class="dot" id="dAir"></i><span id="tAir" style="flex:1">Tráfego aéreo…</span><input type="checkbox" id="watch" checked aria-label="Guardar o tráfego aéreo em segundo plano"></label>
   </div>
 
   <section class="panel hidden" id="setup">
-    <h2>Conferir antes de localizar</h2>
     <p class="file"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M14 3H6a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V9z"/><path d="M14 3v6h6"/></svg>
       <span id="fName"></span><small id="fDur"></small></p>
-    <label class="field"><span>Início da gravação</span>
+    <div id="whereBox">
+      <h2>Onde foi gravado, mais ou menos?</h2>
+      <button type="button" class="primary" id="hereBtn">
+        <svg class="i" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="3"/><path d="M12 2v3M12 19v3M2 12h3M19 12h3"/><circle cx="12" cy="12" r="7"/></svg>
+        Aqui perto de mim
+      </button>
+      <p class="share" style="margin:12px 0 8px">ou escreva o bairro e a cidade:</p>
+      <div class="two"><input id="place" placeholder="Vila Mariana, São Paulo" autocomplete="off" enterkeyhint="search">
+        <button type="button" class="ghost" id="placeGo">Buscar</button></div>
+      <input type="hidden" id="reg">
+      <small class="src" id="regSrc" style="display:block;margin:8px 0 14px"></small>
+    </div>
+    <label class="field hidden" id="whenBox"><span>Quando a gravação começou?</span>
       <div class="two"><input type="datetime-local" step="1" id="tStart">
-        <select id="tU" aria-label="Precisão do horário"><option value="3">±3 s</option><option value="15">±15 s</option><option value="30">±30 s</option><option value="60">±1 min</option></select></div>
+        <select id="tU" aria-label="Certeza do horário"><option value="3">±3 s</option><option value="15">±15 s</option><option value="30">±30 s</option><option value="60">±1 min</option></select></div>
       <small class="src" id="tSrc"></small>
     </label>
-    <label class="field"><span>Região aproximada (lat, lon)</span>
-      <div class="three"><input id="reg" inputmode="decimal" placeholder="-23.58900, -46.63400" autocomplete="off">
-        <button type="button" class="ghost" id="useGps">
-          <svg class="i" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="3"/><path d="M12 2v3M12 19v3M2 12h3M19 12h3"/><circle cx="12" cy="12" r="7"/></svg>Usar minha posição</button>
-        <select id="rad" aria-label="Raio de busca"><option value="5000">5 km</option><option value="8000" selected>8 km</option><option value="15000">15 km</option></select></div>
-      <small class="src" id="regSrc"></small>
-    </label>
+    <button type="button" class="link hidden" id="whenFix">Corrigir a data e a hora</button>
     <div class="traffic" id="traffic"><i class="dot" id="trDot"></i><div id="trTxt"></div></div>
-    <button type="button" class="primary" id="go">
+    <button type="button" class="primary hidden" id="go">
       <svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 21s-7-6.2-7-11a7 7 0 0 1 14 0c0 4.8-7 11-7 11z"/><circle cx="12" cy="10" r="2.5"/></svg>
       Localizar
     </button>
@@ -149,6 +158,8 @@ footer p{margin:0}
   <section class="panel hidden" id="result">
     <div class="verdict" id="verdict"></div>
     <p id="why"></p>
+    <div class="row" style="margin:0 0 12px"><button type="button" class="ghost hidden" id="maps">
+      <svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 21s-7-6.2-7-11a7 7 0 0 1 14 0c0 4.8-7 11-7 11z"/><circle cx="12" cy="10" r="2.5"/></svg>Abrir no Maps</button></div>
     <div id="map"></div>
     <p class="cap">Números: locais que o som indica (círculo = incerteza). Linhas coloridas: aviões que bateram com o som. Tracejado: raio de busca. Toque num número para ver as coordenadas.</p>
   </section>
@@ -213,18 +224,20 @@ function poll(){
   if(!st.gpsOk){dot("dGps","bad");$("tGps").textContent="Sem permissão de localização. Toque aqui para permitir.";}
   else if(!st.fix){dot("dGps","wait");$("tGps").textContent="Procurando sua posição…";}
   else{dot("dGps","ok");$("tGps").textContent=`Posição atual ±${Math.round(st.acc)} m`;}
-  if(st.aircraft<0){dot("dAir",st.err?"bad":"wait");$("tAir").textContent=st.err?`Tráfego aéreo: ${st.err}`:!st.fix?"Tráfego aéreo: aguardando a posição":"Buscando tráfego aéreo…";}
-  else{dot("dAir",st.aircraft>0?"ok":"wait");
-    $("tAir").textContent=`Guardando o tráfego aéreo: ${st.aircraft} aeronave${st.aircraft===1?"":"s"} por perto · últimos ${Math.max(1,Math.round(st.historyS/60))} min`;}
+  const hrs=st.bufFrom?(st.now-st.bufFrom)/3600000:0,kept=hrs>=1?`últimas ${Math.round(hrs)} h`:`últimos ${Math.max(1,Math.round(hrs*60))} min`;
+  $("watch").checked=st.watch!==false;
+  if(st.watch===false){dot("dAir","bad");$("tAir").textContent="Vigia do tráfego aéreo desligada. Ligue para localizar áudios futuros.";}
+  else if(st.aircraft<0&&!st.bufFrom){dot("dAir",st.err?"bad":"wait");$("tAir").textContent=st.err?`Tráfego aéreo: ${st.err}`:"Começando a guardar o tráfego aéreo…";}
+  else{dot("dAir",st.err?"wait":"ok");$("tAir").textContent=`Tráfego aéreo guardado: ${kept}`+(st.err?` (${st.err})`:"");}
   $("pick").disabled=busy||recording;$("rec").disabled=busy;
   if(recording){const s=st.elapsedS||0;$("timer").textContent=fmtDur(s);$("rec").disabled=s<10;}
-  if(!job&&!busy&&!recording&&!regTouched&&st.fix)setRegion(st.lat,st.lon,"gps");
-  if(job&&!busy&&!getRegion()&&st.fix)setRegion(st.lat,st.lon,"gps");
-  if(job&&!busy){const p=updateTraffic();if(job.auto&&p.ok){job.auto=false;run();}}
+  $("hereBtn").disabled=busy||!st.fix;
+  if(job&&!busy)updateTraffic();
   checkFile();
   setTimeout(poll,recording?250:1000);
 }
 $("tGps").parentElement.addEventListener("click",()=>{if(!st.gpsOk)N.askPermissions();});
+$("watch").addEventListener("change",()=>N.setWatch($("watch").checked));
 
 /* ---------- entrada de áudio ---------- */
 $("pick").addEventListener("click",()=>{if(!busy)N.pickAudio();});
@@ -262,9 +275,8 @@ async function openAudio(f,bytes){
   if(dur<10)throw new Error(`o áudio tem ${Math.round(dur)} s; precisa de pelo menos 10 s com um avião passando`);
   const g=guessStart(f,bytes,dur);
   job={name:f.name,x:a.x,sr:a.sr,dur,startMs:g?g.ms:NaN,U:g?g.U:30,tsrc:g?g.src:"",doubt:!g||!!g.doubt,live:null};
-  job.auto=!job.doubt;
-  openSetup();
-  if(job.auto&&canAuto()){job.auto=false;run();}else setStatus(g?"Confira o horário e toque em Localizar.":"Não achei o horário no arquivo. Preencha quando a gravação começou.",!g);
+  $("reg").value="";openSetup();
+  setStatus("");
 }
 
 /* ---------- gravar agora (secundário) ---------- */
@@ -273,8 +285,8 @@ function pcmFromB64(b64){const bin=atob(b64),n=bin.length>>1,x=new Float32Array(
 $("rec").addEventListener("click",async()=>{
   if(busy)return;
   if(!recording){
-    if(!st.micOk){N.askPermissions();setStatus("Permita o microfone para gravar.",true);return;}
-    const r=N.start();if(r!=="ok"){setStatus(r==="no-gps"?"Espere a posição atual aparecer para gravar.":"Sem permissão de microfone.",true);if(r==="no-mic")N.askPermissions();return;}
+    if(!st.micOk){N.askMic();setStatus("Permita o microfone para gravar.",true);return;}
+    const r=N.start();if(r!=="ok"){setStatus(r==="no-gps"?"Espere a posição atual aparecer para gravar.":"Sem permissão de microfone.",true);if(r==="no-mic")N.askMic();return;}
     recording=true;$("rec").classList.add("on");$("recTxt").textContent="Parar";setStatus("Gravando. Pare depois que o avião passar e se afastar.");
     ["setup","result","specPanel"].forEach(id=>$(id).classList.add("hidden"));return;}
   recording=false;$("rec").classList.remove("on");$("recTxt").textContent="Gravar agora";$("timer").textContent="";
@@ -287,47 +299,63 @@ $("rec").addEventListener("click",async()=>{
 });
 
 /* ---------- conferência ---------- */
-function setRegion(lat,lon,src){$("reg").value=`${lat.toFixed(5)}, ${lon.toFixed(5)}`;$("reg").dataset.src=src;
-  $("regSrc").textContent=src==="gps"?`Sua posição atual${st.acc?` (±${Math.round(st.acc)} m)`:""}. Mude se o áudio foi gravado em outro lugar.`:"";}
-function getRegion(){const m=/(-?\d+(?:[.,]\d+)?)\s*[,;\s]\s*(-?\d+(?:[.,]\d+)?)/.exec($("reg").value.trim());
-  if(!m)return null;const lat=+m[1].replace(",","."),lon=+m[2].replace(",",".");return Math.abs(lat)<=90&&Math.abs(lon)<=180?{lat,lon}:null;}
-$("reg").addEventListener("input",()=>{if(job)job.auto=false;regTouched=true;$("reg").dataset.src="manual";$("regSrc").textContent="";updateTraffic();});
-$("useGps").addEventListener("click",()=>{if(st.fix){regTouched=false;setRegion(st.lat,st.lon,"gps");updateTraffic();}else setStatus("Ainda sem posição atual.",true);});
-$("tStart").addEventListener("input",()=>{if(!job)return;job.auto=false;job.startMs=fromLocalInput($("tStart").value);
-  if(job.U<15){job.U=15;$("tU").value="15";}job.tsrc="Ajustado à mão.";$("tSrc").textContent=job.tsrc;$("tSrc").classList.remove("warn");updateTraffic();});
+function setRegion(lat,lon,src,label){$("reg").value=`${lat.toFixed(5)}, ${lon.toFixed(5)}`;$("reg").dataset.src=src;
+  $("regSrc").textContent=src==="gps"?"Região: perto de você.":`Região: ${label||""}`;}
+function getRegion(){const m=/(-?\d+(?:\.\d+)?),\s*(-?\d+(?:\.\d+)?)/.exec($("reg").value);return m?{lat:+m[1],lon:+m[2]}:null;}
+function afterWhere(){
+  if(!isFinite(job.startMs)){showWhen();setStatus("Falta só dizer quando a gravação começou.");return;}
+  const p=updateTraffic();if(p.ok)run();else{$("go").classList.remove("hidden");$("whenFix").classList.remove("hidden");}
+}
+$("hereBtn").addEventListener("click",()=>{if(!job||busy)return;if(!st.fix){setStatus("Ainda não sei onde você está. Escreva o bairro e a cidade.",true);return;}
+  setRegion(st.lat,st.lon,"gps");afterWhere();});
+function findPlace(){if(!job||busy)return;const q=$("place").value.trim();if(q.length<3){setStatus("Escreva o bairro e a cidade.",true);return;}
+  let g=null;try{g=JSON.parse(N.geocodeName(q)||"null");}catch(e){}
+  if(!g){setStatus("Não achei esse lugar. Tente “bairro, cidade”.",true);return;}
+  setStatus("");setRegion(g.lat,g.lon,"place",g.label);afterWhere();}
+$("placeGo").addEventListener("click",findPlace);
+$("place").addEventListener("keydown",e=>{if(e.key==="Enter"){e.preventDefault();findPlace();}});
+function showWhen(){$("whenBox").classList.remove("hidden");$("whenFix").classList.add("hidden");$("go").classList.remove("hidden");
+  if(!$("tStart").value&&job.name){const d=/(20\d\d)[-_.]?(\d\d)[-_.]?(\d\d)/.exec(job.name);if(d)$("tStart").value=`${d[1]}-${d[2]}-${d[3]}T12:00:00`;}}
+$("whenFix").addEventListener("click",showWhen);
+$("tStart").addEventListener("input",()=>{if(!job)return;job.startMs=fromLocalInput($("tStart").value);
+  if(job.U<30){job.U=30;$("tU").value="30";}$("tSrc").textContent="Informado por você.";$("tSrc").classList.remove("warn");updateTraffic();});
 $("tU").addEventListener("change",()=>{if(job){job.U=+$("tU").value;updateTraffic();}});
 function openSetup(){
   $("fName").textContent=job.name;$("fDur").textContent=fmtDur(job.dur);
   $("tStart").value=isFinite(job.startMs)?toLocalInput(job.startMs):"";$("tU").value=String(job.U);
-  $("tSrc").textContent=job.tsrc||"Informe quando a gravação começou.";$("tSrc").classList.toggle("warn",job.doubt);
-  if(!getRegion()&&st.fix)setRegion(st.lat,st.lon,"gps");
-  ["result","specPanel"].forEach(id=>$(id).classList.add("hidden"));
-  $("setup").classList.remove("hidden");$("setup").classList.add("reveal");updateTraffic();
+  $("tSrc").textContent=job.tsrc||"O arquivo não traz a data. A hora precisa estar certa até o minuto.";$("tSrc").classList.toggle("warn",job.doubt);
+  $("regSrc").textContent="";lastPlanKey="";$("trTxt").innerHTML="";$("trDot").className="";
+  ["result","specPanel","whenBox","go","whenFix"].forEach(id=>$(id).classList.add("hidden"));
+  if(job.doubt&&isFinite(job.startMs))showWhen();
+  $("setup").classList.remove("hidden");$("setup").classList.add("reveal");
   $("setup").scrollIntoView({behavior:"smooth",block:"start"});
 }
-function nearGps(r){return st.fix&&haversine([r.lat,r.lon],[st.lat,st.lon])<30000;}
+function nearGps(r){const la=st.fix?st.lat:st.lastLat,lo=st.fix?st.lon:st.lastLon;return la!==undefined&&haversine([r.lat,r.lon],[la,lo])<30000;}
+function cover(a,b){try{return JSON.parse(N.cover(a,b));}catch(e){return{n:0,gap:1e12};}}
 function trafficPlan(){
-  if(!job||!isFinite(job.startMs))return{ok:false,cls:"wait",t:["Falta o horário de início."]};
-  const r=getRegion();if(!r)return{ok:false,cls:"wait",t:["Falta a região aproximada."]};
+  if(!job)return{ok:false,cls:"",t:[]};
+  if(!isFinite(job.startMs))return{ok:false,cls:getRegion()?"wait":"",t:getRegion()?["Falta dizer quando a gravação começou."]:[]};
+  const r=getRegion();if(!r)return{ok:false,cls:"",t:[]};
   if(trRaw)return{ok:true,kind:"file",cls:"ok",t:[`Arquivo de trilhas: ${trName}.`]};
   const a=job.startMs-job.U*1000-20000,b=job.startMs+(job.dur+job.U)*1000+20000,now=st.now||Date.now();
   if(b>now+5000&&!job.live)return{ok:false,cls:"bad",t:["O horário informado está no futuro."]};
-  if(job.live||(bufCovers(a,b)&&nearGps(r)))return{ok:true,kind:"buffer",cls:"ok",t:["Tráfego guardado por este app durante a gravação."]};
-  const partial=st.bufFrom&&st.bufFrom<b&&st.bufTo>a&&nearGps(r);
+  const cv=nearGps(r)?cover(a,b):{n:0,gap:1e12};
+  if(job.live||(cv.n>=3&&cv.gap<=90000))return{ok:true,kind:"buffer",cls:"ok",t:["Tenho o tráfego aéreo dessa hora guardado."]};
+  const partial=cv.n>=3;
   if(now-a<3590000){
     if(os.configured)return{ok:true,kind:"opensky",partial,cls:"ok",t:[`Vai buscar no OpenSky (${fmtAgo(now-job.startMs)}; ele guarda só 1 hora).`]};
-    return{ok:!!partial,kind:partial?"buffer":null,cls:"warn",t:[partial?"O app só guardou parte do tráfego dessa hora.":"Este app não estava aberto quando o áudio foi gravado.",
-      `Áudio de ${fmtAgo(now-job.startMs)}: dá para buscar no OpenSky até 1 hora depois. Cadastre a conta gratuita em “Outras fontes” abaixo.`],openMore:true};}
+    return{ok:!!partial,kind:partial?"buffer":null,cls:"warn",t:[partial?"Só tenho parte do tráfego aéreo dessa hora.":nearGps(r)?"Não tenho o tráfego aéreo dessa hora: a vigia não estava ligada.":"Não tenho o tráfego aéreo desse lugar: a vigia só guarda a região onde o celular está.",
+      `Áudio de ${fmtAgo(now-job.startMs)}: ainda dá para buscar no OpenSky (até 1 hora depois) com a conta gratuita, em “Outras fontes” abaixo.`],openMore:true};}
   return{ok:!!partial,kind:partial?"buffer":null,cls:partial?"warn":"bad",t:[
-    partial?"O app só guardou parte do tráfego dessa hora.":`Não tenho o tráfego aéreo de ${fmtAgo(now-job.startMs)} nessa região.`,
-    "Não existe fonte gratuita e automática para horários passados: o arquivo diário do adsb.lol sai no dia seguinte e tem ~4 GB, e o OpenSky só guarda 1 hora. Carregue um arquivo de trilhas em “Outras fontes” ou, da próxima vez, deixe o app aberto antes de gravar."],openMore:true};
+    partial?"Só tenho parte do tráfego aéreo dessa hora.":`Não tenho o tráfego aéreo de ${fmtAgo(now-job.startMs)} nesse lugar.`,
+    "A vigia guarda as últimas 48 horas da região onde o celular está, a partir de quando o app foi instalado. Para outro lugar ou data mais antiga, só carregando um arquivo de trilhas em “Outras fontes”."],openMore:true};
 }
 let lastPlanKey="";
 function updateTraffic(){
   const p=trafficPlan(),key=p.cls+p.t.join("|");
   if(key!==lastPlanKey){lastPlanKey=key;dot("trDot",p.cls);$("trTxt").innerHTML="";p.t.forEach(s=>{const e=document.createElement("p");e.textContent=s;$("trTxt").appendChild(e);});
     if(p.openMore)$("more").open=true;}
-  $("go").disabled=busy||!p.ok;return p;
+  $("traffic").classList.toggle("hidden",!p.t.length);$("go").disabled=busy||!p.ok;return p;
 }
 function canAuto(){return trafficPlan().ok;}
 $("go").addEventListener("click",()=>run());
@@ -350,26 +378,26 @@ async function run(){
   $("result").classList.add("hidden");$("specPanel").classList.add("hidden");
   try{
     const useGpsAlt=$("reg").dataset.src==="gps"||(st.fix&&haversine([r.lat,r.lon],[st.lat,st.lon])<3000);
-    const P={T0:job.startMs/1000,U:job.U,lat0:r.lat,lon0:r.lon,R:+$("rad").value,alt:useGpsAlt&&st.hasAlt?st.alt:750,
+    const P={T0:job.startMs/1000,U:job.U,lat0:r.lat,lon0:r.lon,R:$("reg").dataset.src==="gps"?8000:15000,alt:useGpsAlt&&st.hasAlt?st.alt:750,
       c:331.3*Math.sqrt(1+20/273.15),rng:15000,gap:30,maxHz:3000,thr:7,dur:0};
     setStatus("Preparando o áudio…");await tick();
     const d=decimate(job.x,job.sr);P.dur=d.y.length/d.fs;
     let raw=trRaw;
     if(!raw){raw=newRaw();
-      if(plan.kind==="buffer"||plan.partial){setStatus("Lendo o tráfego guardado…");await tick();ingestJSON(JSON.parse(N.adsb()),raw);}
+      if(plan.kind==="buffer"||plan.partial){setStatus("Lendo o tráfego guardado…");await tick();ingestJSON(JSON.parse(N.adsb(job.startMs-(job.U+300)*1000,job.startMs+(job.dur+job.U+300)*1000)),raw);}
       if(plan.kind==="opensky"){const t0=P.T0-P.U-30,t1=P.T0+P.dur+P.U+30;ingestJSON(await fetchOpenSky(t0,t1,r),raw);}}
     setStatus("Calculando o espectrograma…");await tick();
     const sp=await spectrogram(d.y,d.fs,P.maxHz);
     setStatus("Procurando a curva dos aviões no som…");await tick();
     const det=detect(sp,P.thr,P.maxHz,P.c);
-    const tracks=raw.n?buildTracks(raw,P):[];
-    let res=null;
-    if(det.events.length&&tracks.length){setStatus("Cruzando o som com as rotas dos aviões…");await tick();res=await locate(tracks,det.events,P);}
+    let tracks=raw.n?buildTracks(raw,P):[],res=null;
+    if(det.events.length&&tracks.length){setStatus("Cruzando o som com as rotas dos aviões…");await tick();res=await locate(tracks,det.events,P);
+      if((!res||!res.cands.length)&&P.R<15000){P.R=15000;tracks=buildTracks(raw,P);res=await locate(tracks,det.events,P);}}
     ST={P,sp,det,tracks,res,src:plan.kind};
     const c=res&&res.cands[0];ST.curves=c?res.sol.curves(c.x,c.y,c.as,c.tau):[];
     show();setStatus("");
   }catch(e){console.error(e);setStatus("Não deu para localizar: "+(e.message||e)+".",true);}
-  busy=false;updateTraffic();$("pick").disabled=false;
+  busy=false;updateTraffic();$("pick").disabled=false;$("whenFix").classList.toggle("hidden",!$("whenBox").classList.contains("hidden"));$("go").classList.remove("hidden");
 }
 function grade(){
   const{det,tracks,res}=ST;
@@ -379,14 +407,18 @@ function grade(){
   const c=res.cands[0],n=new Set(c.as.map(a=>tracks[a.k].id.replace(/-s\d+$/,""))).size,rm=Math.max(...c.as.map(a=>a.rms));
   if(n>=3&&rm<=0.6&&c.share>=0.8)return["good","Confiança alta",`${n} aviões diferentes batem com o som no mesmo ponto.`];
   if(n>=2&&rm<=1&&c.share>=0.5)return["warn","Confiança moderada",`${n} aviões diferentes batem com o som.`];
-  if(n===1)return["warn","Faixa provável",`Um avião (${tracks[c.as[0].k].id.replace(/-s\d+$/,"")}) bate com o som. Um avião só indica uma faixa ao lado da rota dele, não um ponto: o local está perto dos números, mas pode deslizar ao longo da rota.`];
+  if(n===1)return["warn","Aproximado",`Um avião (${tracks[c.as[0].k].id.replace(/-s\d+$/,"")}) bate com o som. Um avião só indica uma faixa ao lado da rota dele, não um ponto: o local está perto dos números, mas pode deslizar ao longo da rota.`];
   return["bad","Confiança baixa","O som bate com o tráfego de forma fraca ou em mais de um lugar."];
 }
 function show(){
   const{P,res}=ST,[gc,gt,gd]=grade(),c=res&&res.cands[0],v=$("verdict");
   v.innerHTML="";const pill=document.createElement("span");pill.className="pill "+gc;pill.innerHTML="<span></span>";pill.firstChild.textContent=gt;v.appendChild(pill);
   const kv=(k,val)=>{const d=document.createElement("div");d.className="kv";d.innerHTML="<span></span><b></b>";d.firstChild.textContent=k;d.lastChild.textContent=val;v.appendChild(d);};
-  if(c){kv("Melhor ponto",`${c.lat.toFixed(5)}, ${c.lon.toFixed(5)}`);kv("Peso",`${Math.round(100*c.share)}%`);
+  $("maps").classList.toggle("hidden",!c);
+  if(c){let ad="";try{ad=N.geocode(c.lat,c.lon);}catch(e){}
+    const a=document.createElement("p");a.className="addr";a.style.flexBasis="100%";a.textContent=ad?`Perto de ${ad}`:"Local encontrado";v.insertBefore(a,pill);
+    $("maps").onclick=()=>N.openMap(c.lat,c.lon);
+    kv("Coordenadas",`${c.lat.toFixed(5)}, ${c.lon.toFixed(5)}`);kv("Peso",`${Math.round(100*c.share)}%`);
     if(st.fix&&haversine([P.lat0,P.lon0],[st.lat,st.lon])<30000)kv("Até sua posição",fmtM(haversine([c.lat,c.lon],[st.lat,st.lon])));}
   $("why").textContent=gd;$("result").classList.remove("hidden");$("result").classList.add("reveal");drawMap();
   if(ST.det.ridges.length){$("specPanel").classList.remove("hidden");drawSpec();}
